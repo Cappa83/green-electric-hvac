@@ -652,6 +652,17 @@ def test_config_returned():
     assert cfg.config == "green_electric_hvac.yaml"
 
 
+def test_pm25_availability_uses_confirmed_capability_bitfield():
+    """DP101's zero sentinel alone must not expose a PM2.5 sensor."""
+    cfg = get_config("green_electric_hvac")
+    pm25 = next(
+        entity
+        for entity in cfg.all_entities()
+        if entity.entity == "sensor" and entity.device_class == "pm25"
+    )
+    assert pm25.find_dps("available").id == "110"
+
+
 def test_float_matches_ints():
     """Test that the _typematch function matches int values to float dps"""
     assert _typematch(float, 1)
