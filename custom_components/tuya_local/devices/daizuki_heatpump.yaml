@@ -4,6 +4,8 @@ products:
     manufacturer: TCL
     model: AirMax
     model_id: AWTLSE18-C2
+  - id: hw50w7qvxluhslkk
+    manufacturer: Green Electric
 entities:
   - entity: climate
     translation_only_key: aircon_extra
