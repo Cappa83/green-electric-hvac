@@ -10,14 +10,13 @@ from aiohttp import ClientError, ClientTimeout
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import CONF_LOCAL_KEY
+from .const import CONF_LOCAL_KEY, GREEN_ELECTRIC_PRODUCT_ID
 
 _REQUEST_TIMEOUT = ClientTimeout(total=20, connect=5, sock_read=15)
 _NO_STORE_HEADERS = {
     "Cache-Control": "no-store",
     "Pragma": "no-cache",
 }
-_SUPPORTED_PRODUCT_ID = "hw50w7qvxluhslkk"
 
 
 class GreenElectricProvisionerError(Exception):
@@ -208,7 +207,7 @@ class GreenElectricProvisioner:
                 "productName"
             )
             product_id = raw_device.get("product_id") or raw_device.get("productId")
-            if product_id != _SUPPORTED_PRODUCT_ID:
+            if product_id != GREEN_ELECTRIC_PRODUCT_ID:
                 continue
             normalized[device_id] = {
                 "category": raw_device.get("category", "kt"),

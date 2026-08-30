@@ -19,3 +19,6 @@ CONF_OTP = "otp"
 # Green Electric onboarding is disabled until an approved provisioner endpoint
 # is available. OEM signing material must never be shipped with the integration.
 GREEN_ELECTRIC_PROVISIONER_URL = ""
+
+GREEN_ELECTRIC_PRODUCT_ID = "hw50w7qvxluhslkk"
+SUPPORTED_PRODUCT_IDS = frozenset({GREEN_ELECTRIC_PRODUCT_ID})

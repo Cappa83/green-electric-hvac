@@ -24,6 +24,7 @@ from custom_components.green_electric.const import (
     CONF_PROTOCOL_VERSION,
     CONF_TYPE,
     DOMAIN,
+    GREEN_ELECTRIC_PRODUCT_ID,
 )
 from custom_components.green_electric.green_electric_provisioner import (
     ExpiredChallenge,
@@ -364,7 +365,30 @@ async def test_integration_discovery_aborts_for_existing_device(hass):
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": "integration_discovery"},
-        data={CONF_DEVICE_ID: "bfdiscovered000000", CONF_HOST: "192.0.2.77"},
+        data={
+            CONF_DEVICE_ID: "bfdiscovered000000",
+            CONF_HOST: "192.0.2.77",
+            "product_id": GREEN_ELECTRIC_PRODUCT_ID,
+        },
     )
     assert result["type"] == "abort"
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("product_id", ["another-tuya-product", None])
+async def test_integration_discovery_rejects_non_green_electric_products(
+    hass, product_id
+):
+    """A foreign or unidentified Tuya device must not enter the setup flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "integration_discovery"},
+        data={
+            CONF_DEVICE_ID: "bfdiscovered000000",
+            CONF_HOST: "192.0.2.77",
+            "product_id": product_id,
+        },
+    )
+    assert result["type"] == "abort"
+    assert result["reason"] == "not_supported"

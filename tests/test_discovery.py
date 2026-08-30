@@ -16,6 +16,7 @@ from custom_components.green_electric.const import (
     CONF_TYPE,
     DATA_DISCOVERY,
     DOMAIN,
+    GREEN_ELECTRIC_PRODUCT_ID,
 )
 from custom_components.green_electric.discovery import (
     GreenElectricLANRediscovery,
@@ -306,7 +307,11 @@ async def test_discovery_raises_flow_for_unknown_device(hass, mocker):
     """An unconfigured device on the LAN starts an integration_discovery flow."""
     mocker.patch(
         "custom_components.green_electric.discovery._scan_all",
-        return_value=_scan_result(gwid="bfunknown000000000", ip="192.168.1.99"),
+        return_value=_scan_result(
+            gwid="bfunknown000000000",
+            product=GREEN_ELECTRIC_PRODUCT_ID,
+            ip="192.168.1.99",
+        ),
     )
     init = _patch_flow_init(hass, mocker)
 
@@ -319,6 +324,26 @@ async def test_discovery_raises_flow_for_unknown_device(hass, mocker):
     assert kwargs["context"]["source"] == "integration_discovery"
     assert kwargs["data"][CONF_DEVICE_ID] == "bfunknown000000000"
     assert kwargs["data"][CONF_HOST] == "192.168.1.99"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("product_id", ["another-tuya-product", None])
+async def test_discovery_skips_non_green_electric_products(hass, mocker, product_id):
+    """Only the verified Green Electric product may open a discovery flow."""
+    mocker.patch(
+        "custom_components.green_electric.discovery._scan_all",
+        return_value=_scan_result(
+            gwid="bfunknown000000000",
+            product=product_id,
+            ip="192.168.1.99",
+        ),
+    )
+    init = _patch_flow_init(hass, mocker)
+
+    await GreenElectricLANRediscovery(hass)._async_discovery_scan()
+    await hass.async_block_till_done()
+
+    init.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -346,7 +371,11 @@ async def test_discovery_raises_flow_only_once_per_device(hass, mocker):
     """Repeated scans do not spawn duplicate flows for the same new device."""
     mocker.patch(
         "custom_components.green_electric.discovery._scan_all",
-        return_value=_scan_result(gwid="bfunknown000000000", ip="192.168.1.99"),
+        return_value=_scan_result(
+            gwid="bfunknown000000000",
+            product=GREEN_ELECTRIC_PRODUCT_ID,
+            ip="192.168.1.99",
+        ),
     )
     init = _patch_flow_init(hass, mocker)
     disc = GreenElectricLANRediscovery(hass)

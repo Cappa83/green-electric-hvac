@@ -43,7 +43,14 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from .const import CONF_DEVICE_CID, CONF_DEVICE_ID, CONF_TYPE, DATA_DISCOVERY, DOMAIN
+from .const import (
+    CONF_DEVICE_CID,
+    CONF_DEVICE_ID,
+    CONF_TYPE,
+    DATA_DISCOVERY,
+    DOMAIN,
+    SUPPORTED_PRODUCT_IDS,
+)
 from .helpers.config import get_device_id
 from .helpers.device_config import get_config
 
@@ -234,6 +241,9 @@ class GreenElectricLANRediscovery:
     @callback
     def _discover_new(self, gwid, info) -> None:
         """Raise an integration_discovery flow for a not-yet-configured device."""
+        product_id = info.get("productKey")
+        if product_id not in SUPPORTED_PRODUCT_IDS:
+            return
         if gwid in self._discovered:
             return
         self._discovered.add(gwid)
@@ -244,7 +254,7 @@ class GreenElectricLANRediscovery:
                 data={
                     CONF_DEVICE_ID: gwid,
                     CONF_HOST: info.get("ip"),
-                    "product_id": info.get("productKey"),
+                    "product_id": product_id,
                     "version": info.get("version"),
                 },
             )

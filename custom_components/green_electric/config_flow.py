@@ -37,6 +37,7 @@ from .const import (
     CONF_TYPE,
     DATA_STORE,
     GREEN_ELECTRIC_PROVISIONER_URL,
+    SUPPORTED_PRODUCT_IDS,
 )
 from .device import GreenElectricDevice
 from .green_electric_provisioner import (
@@ -81,6 +82,8 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         user still supplies the local key. Aborts if the device is already
         configured or has been ignored.
         """
+        if discovery_info.get("product_id") not in SUPPORTED_PRODUCT_IDS:
+            return self.async_abort(reason="not_supported")
         device_id = discovery_info.get(CONF_DEVICE_ID)
         await self.async_set_unique_id(device_id)
         self._abort_if_unique_id_configured()
