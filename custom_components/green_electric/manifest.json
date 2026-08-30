@@ -6,10 +6,10 @@
     ],
     "config_flow": true,
     "dependencies": [],
-    "documentation": "https://github.com/Cappa83/tuya-local-green-electric",
+    "documentation": "https://github.com/Cappa83/green-electric-hvac",
     "integration_type": "device",
     "iot_class": "local_push",
-    "issue_tracker": "https://github.com/Cappa83/tuya-local-green-electric/issues",
+    "issue_tracker": "https://github.com/Cappa83/green-electric-hvac/issues",
     "loggers": [
         "green_electric",
         "tinytuya"

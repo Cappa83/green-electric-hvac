@@ -2,5 +2,5 @@ blank_issues_enabled: false
 contact_links:
   - name: Security report
     url: >-
-      https://github.com/Cappa83/tuya-local-green-electric/security/advisories/new
+      https://github.com/Cappa83/green-electric-hvac/security/advisories/new
     about: Report vulnerabilities or exposed secrets privately.

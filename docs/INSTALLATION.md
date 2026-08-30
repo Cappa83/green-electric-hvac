@@ -12,7 +12,7 @@ provisioning endpoint is deployed and approved.
 1. Create a current Home Assistant backup.
 2. Add this repository as a custom HACS integration:
 
-   [![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=tuya-local-green-electric&category=integration)
+   [![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
 
 3. Download **Green Electric HVAC** and restart Home Assistant.
 4. Add the integration:

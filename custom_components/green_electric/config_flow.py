@@ -53,7 +53,7 @@ from .helpers.device_config import get_config
 from .helpers.log import log_json
 
 _LOGGER = logging.getLogger(__name__)
-DEVICE_DETAILS_URL = "https://github.com/Cappa83/tuya-local-green-electric/blob/main/docs/INSTALLATION.md#manual-setup"
+DEVICE_DETAILS_URL = "https://github.com/Cappa83/green-electric-hvac/blob/main/docs/INSTALLATION.md#manual-setup"
 
 
 class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -480,7 +480,7 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             log_json(dps),
         )
         _LOGGER.warning(
-            "Include the previous redacted log messages with a report to https://github.com/Cappa83/tuya-local-green-electric/issues/",
+            "Include the previous redacted log messages with a report to https://github.com/Cappa83/green-electric-hvac/issues/",
         )
         if type_options:
             detected = getattr(self, "_auto_detected_protocol", None)

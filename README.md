@@ -4,8 +4,8 @@
   <img src="custom_components/green_electric/brand/logo@2x.png" width="180" alt="Green Electric manufacturer-app icon">
 </p>
 
-[![HACS validation](https://github.com/Cappa83/tuya-local-green-electric/actions/workflows/hacs-validate.yml/badge.svg)](https://github.com/Cappa83/tuya-local-green-electric/actions/workflows/hacs-validate.yml)
-[![hassfest](https://github.com/Cappa83/tuya-local-green-electric/actions/workflows/hassfest-validate.yml/badge.svg)](https://github.com/Cappa83/tuya-local-green-electric/actions/workflows/hassfest-validate.yml)
+[![HACS validation](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hacs-validate.yml/badge.svg)](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hacs-validate.yml)
+[![hassfest](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hassfest-validate.yml/badge.svg)](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hassfest-validate.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
 
 Green Electric HVAC is an independent Home Assistant integration for locally
@@ -31,7 +31,7 @@ it matches the verified Green Electric product ID and data-point schema.
 
 ## Installation
 
-[![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=tuya-local-green-electric&category=integration)
+[![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
 
 After HACS installation and a Home Assistant restart, add the integration:
 
@@ -93,6 +93,6 @@ endorsed by those companies or projects.
 
 ## Support
 
-Use [GitHub Issues](https://github.com/Cappa83/tuya-local-green-electric/issues)
+Use [GitHub Issues](https://github.com/Cappa83/green-electric-hvac/issues)
 for reproducible Green Electric HVAC bugs. Never include credentials,
 verification codes, session data, device IDs, local keys, or unredacted logs.

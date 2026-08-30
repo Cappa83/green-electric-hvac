@@ -9,7 +9,7 @@ builds are unsupported.
 ## Reporting a vulnerability
 
 Do not open a public issue for a vulnerability or exposed secret. Use
-[GitHub private vulnerability reporting](https://github.com/Cappa83/tuya-local-green-electric/security/advisories/new).
+[GitHub private vulnerability reporting](https://github.com/Cappa83/green-electric-hvac/security/advisories/new).
 Include the affected version, impact, and reproducible steps, but redact all
 account data, device IDs, local addresses, verification codes, sessions,
 application credentials, and local keys.

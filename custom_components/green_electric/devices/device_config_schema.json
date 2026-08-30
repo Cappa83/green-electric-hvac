@@ -1,5 +1,5 @@
 {
-    "$id": "https://github.com/Cappa83/tuya-local-green-electric/custom_components/green_electric/devices/device_config_schema.json",
+    "$id": "https://github.com/Cappa83/green-electric-hvac/custom_components/green_electric/devices/device_config_schema.json",
     "title": "Green Electric Device Profile Schema",
     "description": "Schema for validating Green Electric device profiles.",
     "type": "object",
