@@ -53,7 +53,7 @@ jobs:
         run: |
           uv run pytest
           cd provisioner
-          uv run --extra test pytest
+          uv run --extra api --extra test pytest
 
       - name: Create GitHub release
         run: |

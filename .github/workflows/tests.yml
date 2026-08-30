@@ -45,7 +45,7 @@ jobs:
           --cov-report term:skip-covered --junit-xml=test-results.xml
       - name: Provisioning service tests
         working-directory: provisioner
-        run: uv run --extra test pytest
+        run: uv run --extra api --extra test pytest
       - name: Surface results
         if: always()
         uses: pmeier/pytest-results-action@main
