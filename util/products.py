@@ -3,7 +3,7 @@
 import sys
 
 from custom_components.green_electric.helpers.device_config import (
-    TuyaDeviceConfig,
+    GreenElectricDeviceConfig,
     available_configs,
 )
 
@@ -30,7 +30,7 @@ def main():
         nameonly = True
 
     for config in available_configs():
-        device = TuyaDeviceConfig(config)
+        device = GreenElectricDeviceConfig(config)
         products = device._config.get("products", None)
         if products:
             for product in products:

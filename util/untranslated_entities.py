@@ -6,7 +6,7 @@ import sys
 from homeassistant.util import slugify
 
 from custom_components.green_electric.helpers.device_config import (
-    TuyaDeviceConfig,
+    GreenElectricDeviceConfig,
     available_configs,
 )
 
@@ -20,7 +20,7 @@ def main() -> int:
         english = json.load(f)["entity"]
     detected = 0
     for config in available_configs():
-        device = TuyaDeviceConfig(config)
+        device = GreenElectricDeviceConfig(config)
         for entity in device.all_entities():
             key = entity.translation_key
             where = error_location(entity)

@@ -9,7 +9,7 @@ modification, then again after to compare the two outputs.
 import sys
 
 from custom_components.green_electric.helpers.device_config import (
-    TuyaDeviceConfig,
+    GreenElectricDeviceConfig,
     available_configs,
 )
 
@@ -17,7 +17,7 @@ from custom_components.green_electric.helpers.device_config import (
 def main() -> int:
     print("Catalog================")
     for config in available_configs():
-        device = TuyaDeviceConfig(config)
+        device = GreenElectricDeviceConfig(config)
         for entity in device.all_entities():
             print(f"{config}: {entity.config_id}")
 

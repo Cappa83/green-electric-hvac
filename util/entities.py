@@ -3,14 +3,14 @@
 import sys
 
 from custom_components.green_electric.helpers.device_config import (
-    TuyaDeviceConfig,
+    GreenElectricDeviceConfig,
     available_configs,
 )
 
 
 def main() -> int:
     for config in available_configs():
-        device = TuyaDeviceConfig(config)
+        device = GreenElectricDeviceConfig(config)
         for entity in device.all_entities():
             if entity.config_id == sys.argv[1]:
                 print(f"{config}:{entity._config.__line__}: found {entity.config_id}")

@@ -4,7 +4,7 @@ import json
 import sys
 
 from custom_components.green_electric.helpers.device_config import (
-    TuyaDeviceConfig,
+    GreenElectricDeviceConfig,
     available_configs,
 )
 
@@ -17,7 +17,7 @@ def main() -> int:
     select = english["entity"]["select"]
     dev = FakeDevice({})
     for config in available_configs():
-        device = TuyaDeviceConfig(config)
+        device = GreenElectricDeviceConfig(config)
         for entity in device.all_entities():
             if entity.entity == "select" and entity.translation_key:
                 d = entity.find_dps("option")
