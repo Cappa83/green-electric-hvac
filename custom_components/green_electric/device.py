@@ -46,6 +46,32 @@ def _collect_possible_matches(cached_state, product_ids):
     return list(possible_matches(cached_state, product_ids))
 
 
+class ReportedStateView:
+    """Decode only native DP reports, with each field's own evidence time."""
+
+    def __init__(self, device):
+        self.name = device.name
+        values, timestamps = device._reported_state
+        self._values = values.copy()
+        self._timestamps = timestamps.copy()
+        self._reads = set()
+
+    def get_property(self, dps_id):
+        self._reads.add(dps_id)
+        return self._values.get(dps_id)
+
+    def decode(self, dps):
+        self._reads.clear()
+        if dps is None:
+            return None, None
+        value = dps.get_value(self)
+        # Compound values are only as fresh as their oldest dependency:
+        # HVAC uses power+mode; target also depends on the temperature unit.
+        stamps = [self._timestamps.get(key) for key in self._reads]
+        stamp = min(stamps) if stamps and all(stamps) else None
+        return value, stamp
+
+
 class GreenElectricDevice(object):
     def __init__(
         self,
@@ -269,6 +295,7 @@ class GreenElectricDevice(object):
                         log_json(poll),
                     )
                     full_poll = poll.pop("full_poll", False)
+                    self._remember_reported_properties(poll)
                     self._cached_state = self._cached_state | poll
                     self._cached_state["updated_at"] = time()
                     self._remove_properties_from_pending_updates(poll)
@@ -343,8 +370,10 @@ class GreenElectricDevice(object):
         while self._running:
             error_count = self._api_working_protocol_failures
             force_backoff = False
+            owns_api_lock = False
             try:
                 await self._api_lock.acquire()
+                owns_api_lock = True
                 last_cache = self._cached_state.get("updated_at", 0)
                 now = time()
                 full_poll = False
@@ -363,8 +392,10 @@ class GreenElectricDevice(object):
                     self._last_full_poll = 0  # ensure we start with a full poll
 
                 needs_full_poll = now - self._last_full_poll > self._CACHE_TIMEOUT
-                if now - last_cache > self._CACHE_TIMEOUT or (
-                    persist and needs_full_poll
+                if (
+                    self._control_refresh_requested
+                    or now - last_cache > self._CACHE_TIMEOUT
+                    or (persist and needs_full_poll)
                 ):
                     if (
                         self._force_dps
@@ -377,6 +408,7 @@ class GreenElectricDevice(object):
                         )
                         dps_updated = True
                     else:
+                        self._control_refresh_requested = False
                         poll = await self._retry_on_failed_connection(
                             lambda: self._api.status(),
                             f"Failed to fetch device status for {self.name}",
@@ -387,12 +419,12 @@ class GreenElectricDevice(object):
                     last_heartbeat = now  # reset heartbeat timer on full poll
                 elif persist:
                     if now - last_heartbeat > self._HEARTBEAT_INTERVAL:
-                        await self._hass.async_add_executor_job(
+                        await self._async_socket_job(
                             self._api.heartbeat,
                             True,
                         )
                         last_heartbeat = now
-                    poll = await self._hass.async_add_executor_job(
+                    poll = await self._async_socket_job(
                         self._api.receive,
                     )
                     # Ignore Payload error 904, as 3.4 protocol devices seem to return
@@ -459,7 +491,7 @@ class GreenElectricDevice(object):
                     self._api.parent.set_socketPersistent(False)
                 force_backoff = True
             finally:
-                if self._api_lock.locked():
+                if owns_api_lock:
                     self._api_lock.release()
             if not self.has_returned_state:
                 force_backoff = True
@@ -541,6 +573,44 @@ class GreenElectricDevice(object):
         cached_state = self._get_cached_state()
         return cached_state.get(dps_id)
 
+    def reported_state_view(self):
+        """Return confirmed device values, separate from the optimistic UI."""
+        return ReportedStateView(self)
+
+    def _remember_reported_properties(self, data):
+        """Accept only native receive/status DP payloads, never local writes."""
+        if not isinstance(data, dict):
+            return
+        values = {
+            key: value
+            for key, value in data.items()
+            if isinstance(key, str) and key.isdecimal()
+        }
+        if not values:
+            return
+        prior, timestamps = self._reported_state
+        at = time()
+        self._reported_state = (
+            {**prior, **values},
+            {**timestamps, **{key: at for key in values}},
+        )
+
+    async def _async_socket_job(self, func, *args):
+        """Keep the caller's existing socket lock until its worker has ended."""
+        job = self._hass.async_add_executor_job(func, *args)
+        try:
+            return await asyncio.shield(job)
+        except CancelledError:
+            # Cancelling an await does not stop the executor's socket call.
+            while not job.done():
+                try:
+                    await asyncio.shield(job)
+                except CancelledError:
+                    continue
+                except Exception:
+                    break
+            raise
+
     async def async_set_property(self, dps_id, value):
         await self.async_set_properties({dps_id: value})
 
@@ -556,6 +626,8 @@ class GreenElectricDevice(object):
         self._cached_state[dps_id] = value
 
     def _reset_cached_state(self):
+        self._reported_state = ({}, {})
+        self._control_refresh_requested = False
         self._cached_state = {"updated_at": 0}
         self._pending_updates = {}
         self._last_connection = 0
@@ -565,6 +637,7 @@ class GreenElectricDevice(object):
         new_state = self._api.status()
         if new_state:
             if "Err" not in new_state:
+                self._remember_reported_properties(new_state.get("dps", {}))
                 self._cached_state = self._cached_state | new_state.get("dps", {})
                 self._cached_state["updated_at"] = time()
                 for entity in self._children:
@@ -644,29 +717,46 @@ class GreenElectricDevice(object):
         await self._send_pending_updates()
 
     async def _send_pending_updates(self):
-        pending_properties = self._get_unsent_properties()
-
-        _LOGGER.debug(
-            "%s sending dps update: %s",
-            self.name,
-            log_json(pending_properties),
-        )
-
-        await self._retry_on_failed_connection(
-            lambda: self._set_values(pending_properties),
-            "Failed to update device state.",
-        )
+        # Receive/status and command transactions share one tinytuya socket.
+        # A separate threading lock around writers does not protect a writer
+        # from the concurrent receive loop. Serialize all socket transactions
+        # and collect the still-unsent batch only after obtaining ownership.
+        async with self._api_lock:
+            pending_properties = self._get_unsent_properties()
+            if not pending_properties:
+                return
+            _LOGGER.debug(
+                "%s sending dps update: %s",
+                self.name,
+                log_json(pending_properties),
+            )
+            await self._retry_on_failed_connection(
+                lambda: self._set_values(pending_properties),
+                "Failed to update device state.",
+            )
 
     def _set_values(self, properties):
         try:
             self._lock.acquire()
-            self._api.set_multiple_values(properties, nowait=True)
+            response = self._api.set_multiple_values(properties, nowait=True)
+            if isinstance(response, dict) and (
+                "Error" in response or "Err" in response
+            ):
+                # A failed socket write must reach the existing retry path.
+                # Keep the original pending values unsent; no device ACK or
+                # successful command follows from an error return.
+                return response
+            if properties:
+                # The existing locked receive loop refreshes complete field
+                # dependencies. Sending itself is never native ACK evidence.
+                self._control_refresh_requested = True
             now = time()
             self._last_connection = now
             pending_updates = self._get_pending_updates()
             for key in properties.keys():
                 pending_updates[key]["updated_at"] = now
                 pending_updates[key]["sent"] = True
+            return response
         finally:
             self._lock.release()
 
@@ -692,8 +782,10 @@ class GreenElectricDevice(object):
         for i in range(connections):
             try:
                 if not self._hass.is_stopping:
-                    retval = await self._hass.async_add_executor_job(func)
-                    if isinstance(retval, dict) and "Error" in retval:
+                    retval = await self._async_socket_job(func)
+                    if isinstance(retval, dict) and (
+                        "Error" in retval or "Err" in retval
+                    ):
                         last_err_code = retval.get("Err")
                         last_err_msg = retval.get("Error")
                         if last_err_code == "900":
@@ -704,7 +796,9 @@ class GreenElectricDevice(object):
                             self._cached_state["updated_at"] = time()
                             retval = None
                         else:
-                            raise AttributeError(retval["Error"])
+                            raise AttributeError(
+                                retval.get("Error", "native_command_failed")
+                            )
                     self._api_protocol_working = True
                     self._api_working_protocol_failures = 0
                     return retval

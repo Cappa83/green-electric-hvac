@@ -913,3 +913,34 @@ def test_writing_target_range(mocker):
     mock_device = mocker.MagicMock()
     cfg = GreenElectricDpsConfig(mock_entity, mock_config)
     assert cfg.get_values_to_set(mock_device, 100) == {"1": 16}
+
+
+def test_optional_energy_limit_profile_matches_device_capability(mocker):
+    """The added control is only available when the device reports DP129."""
+    config = get_config("green_electric_hvac")
+    energy = next(e for e in config.all_entities() if e.name == "Power")
+    device = mocker.MagicMock()
+    device.has_returned_state = True
+    reports = {}
+    device.get_property.side_effect = reports.get
+    assert not energy.available(device)
+    reports["129"] = "3"
+    assert energy.available(device)
+    option = energy.find_dps("option")
+    assert option.get_value(device) == "3 kWh"
+    assert option.get_values_to_set(device, "4 kWh") == {"129": "4"}
+
+
+def test_self_cleaning_profile_preserves_other_flag_bits(mocker):
+    config = get_config("green_electric_hvac")
+    cleaning = next(e for e in config.all_entities() if e.name == "Self cleaning")
+    device = mocker.MagicMock()
+    reports = {"1": False, "123": "0001"}
+    device.get_property.side_effect = reports.get
+    control = cleaning.find_dps("switch")
+    assert not control.get_value(device)
+    result = control.get_values_to_set(device, True)
+    assert int(result["123"], 16) == 5
+    reports["123"] = result["123"]
+    assert control.get_value(device)
+    assert int(control.get_values_to_set(device, False)["123"], 16) == 1
