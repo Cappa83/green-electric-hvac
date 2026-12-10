@@ -3,6 +3,7 @@ Setup for different kinds of Tuya climate devices
 """
 
 import logging
+from datetime import datetime, timezone
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -64,6 +65,31 @@ def validate_temp_unit(unit):
 
 class GreenElectricClimate(GreenElectricEntity, ClimateEntity):
     """Representation of a Tuya Climate entity."""
+
+    @property
+    def extra_state_attributes(self):
+        attributes = dict(super().extra_state_attributes or {})
+        reported = self._device.reported_state_view()
+        control = {"device_report_only": True, "reported_at": None}
+        for field, dps in (
+            ("hvac_mode", self._hvac_mode_dps),
+            ("temperature", self._temperature_dps),
+            ("fan_mode", self._fan_mode_dps),
+        ):
+            value, timestamp = reported.decode(dps)
+            stamp = (
+                datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+                if timestamp is not None
+                else None
+            )
+            control[field] = value
+            control[field + "_reported_at"] = stamp
+            if field == "hvac_mode":
+                control["reported_at"] = stamp
+        # The unknown initial/reset mapping must not allow a fallback to
+        # optimistic HA state before any actual device report has arrived.
+        attributes["confirmed_native_control"] = control
+        return attributes
 
     def __init__(self, device: GreenElectricDevice, config: GreenElectricEntityConfig):
         """

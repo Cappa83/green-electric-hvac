@@ -759,3 +759,104 @@ async def test_refresh_error_914_stays_quiet_when_rotating_protocols(
         await subject.async_refresh()
 
     assert caplog.text == ""
+
+
+def test_reported_control_ignores_optimistic_writes_and_tracks_each_field(
+    subject, mocker
+):
+    """Only native data may acknowledge a climate control change."""
+    from custom_components.green_electric.climate import GreenElectricClimate
+    from custom_components.green_electric.helpers.device_config import get_config
+
+    config = get_config("green_electric_hvac")
+    climate = GreenElectricClimate(
+        subject, next(e for e in config.all_entities() if e.entity == "climate")
+    )
+    clock = mocker.patch("custom_components.green_electric.device.time")
+    assert climate.extra_state_attributes["confirmed_native_control"] == {
+        "device_report_only": True,
+        "reported_at": None,
+        "hvac_mode": None,
+        "hvac_mode_reported_at": None,
+        "temperature": None,
+        "temperature_reported_at": None,
+        "fan_mode": None,
+        "fan_mode_reported_at": None,
+    }
+    clock.return_value = 100
+    subject._remember_reported_properties({"1": True, "4": "hot", "2": 210, "110": 0})
+    clock.return_value = 200
+    subject._remember_reported_properties({"5": "strong"})
+    subject.anticipate_property_value("2", 240)
+    subject._add_properties_to_pending_updates({"5": "low", "1": False})
+    control = climate.extra_state_attributes["confirmed_native_control"]
+    assert control["device_report_only"]
+    assert control["hvac_mode"] == "heat"
+    assert control["temperature"] == 21
+    assert control["fan_mode"] == "strong"
+    assert control["hvac_mode_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["temperature_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["fan_mode_reported_at"] == "1970-01-01T00:03:20+00:00"
+    clock.return_value = 300
+    subject._remember_reported_properties({"4": "cold", "updated_at": 999})
+    control = climate.extra_state_attributes["confirmed_native_control"]
+    assert control["hvac_mode"] == "cool"
+    assert control["hvac_mode_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["fan_mode_reported_at"] == "1970-01-01T00:03:20+00:00"
+    subject._reset_cached_state()
+    assert (
+        climate.extra_state_attributes["confirmed_native_control"]["reported_at"]
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_write_waits_for_socket_lock(subject, mock_api):
+    subject._add_properties_to_pending_updates({"1": False})
+    mock_api().set_multiple_values.return_value = None
+    async with subject._api_lock:
+        task = asyncio.create_task(subject._send_pending_updates())
+        await asyncio.sleep(0)
+        mock_api().set_multiple_values.assert_not_called()
+        assert not task.done()
+    await task
+    mock_api().set_multiple_values.assert_called_once_with({"1": False}, nowait=True)
+    assert subject._pending_updates["1"]["sent"]
+    assert subject._control_refresh_requested
+    assert subject._reported_state == ({}, {})
+
+
+@pytest.mark.parametrize("failure", [{"Error": "network"}, {"Err": "914"}])
+def test_native_write_failure_keeps_pending_unsent(subject, mock_api, failure):
+    subject._add_properties_to_pending_updates({"1": False})
+    mock_api().set_multiple_values.return_value = failure
+    assert subject._set_values({"1": False}) == failure
+    assert not subject._pending_updates["1"]["sent"]
+    assert not subject._control_refresh_requested
+    assert subject._reported_state == ({}, {})
+
+
+@pytest.mark.asyncio
+async def test_socket_job_cancellation_drains_worker_before_releasing_lock(
+    subject, mocker
+):
+    worker = asyncio.get_running_loop().create_future()
+    mocker.patch.object(subject._hass, "async_add_executor_job", return_value=worker)
+
+    async def transaction():
+        async with subject._api_lock:
+            await subject._async_socket_job(lambda: None)
+
+    task = asyncio.create_task(transaction())
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert subject._api_lock.locked()
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    worker.set_result(None)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not subject._api_lock.locked()

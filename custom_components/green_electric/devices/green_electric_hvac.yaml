@@ -222,6 +222,33 @@ entities:
             value: "Elderly"
           - dps_val: "child"
             value: "Child"
+  - entity: select
+    name: Power
+    category: config
+    dps:
+      - id: 129
+        type: string
+        optional: true
+        name: option
+        mapping:
+          - dps_val: "1"
+            value: 1 kWh
+          - dps_val: "2"
+            value: 2 kWh
+          - dps_val: "3"
+            value: 3 kWh
+          - dps_val: "4"
+            value: 4 kWh
+          - dps_val: "5"
+            value: 5 kWh
+      - id: 129
+        type: string
+        optional: true
+        name: available
+        mapping:
+          - dps_val: null
+            value: false
+          - value: true
   - entity: light
     translation_key: display
     category: config
@@ -282,6 +309,29 @@ entities:
         type: hex
         name: switch
         mask: "0001"
+  - entity: switch
+    name: Self cleaning
+    category: config
+    icon: "mdi:spray-bottle"
+    dps:
+      - id: 123
+        type: hex
+        name: switch
+        mask: "0004"
+        mapping:
+          - dps_val: 0
+            value: false
+          - dps_val: 1
+            value: true
+            constraint: power
+            conditions:
+              - dps_val: true
+                invalid: true
+              - dps_val: false
+                value: true
+      - id: 1
+        type: boolean
+        name: power
   - entity: binary_sensor
     class: problem
     category: diagnostic
