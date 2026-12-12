@@ -5,6 +5,7 @@ API for Tuya Local devices.
 import asyncio
 import logging
 from asyncio.exceptions import CancelledError
+from selectors import EVENT_READ, DefaultSelector
 from time import time
 
 import tinytuya
@@ -141,6 +142,7 @@ class TuyaLocalDevice(object):
             self._api.parent.set_socketRetryLimit(1)
 
         self._refresh_task = None
+        self._write_lock = asyncio.Lock()
         self._protocol_configured = protocol_version
         self._poll_only = poll_only
         self._temporary_poll = False
@@ -318,13 +320,68 @@ class TuyaLocalDevice(object):
 
     def pause(self):
         self._temporary_poll = True
-        _LOGGER.debug("%s pausing connection temporarily", self.name, False)
+        _LOGGER.debug("%s pausing connection temporarily", self.name)
         self._api.set_socketPersistent(False)
         if self._api.parent:
             self._api.parent.set_socketPersistent(False)
 
     def resume(self):
         self._temporary_poll = False
+
+    async def _async_socket_job(self, func, *args):
+        """Keep the shared socket locked until the executor actually stops."""
+        async with self._api_lock:
+            job = asyncio.ensure_future(self._hass.async_add_executor_job(func, *args))
+            try:
+                return await asyncio.shield(job)
+            except CancelledError:
+                while not job.done():
+                    try:
+                        await asyncio.shield(job)
+                    except CancelledError:
+                        continue
+                    except Exception:
+                        break
+                raise
+
+    def _receive_if_ready(self):
+        """Do not wait for unsolicited traffic while holding the socket lock."""
+        transport = self._api.parent or self._api
+        # A gateway receive() would otherwise consume the first queued
+        # message, even if it belongs to another child.
+        target = self._api if self._api.parent else False
+        queue = transport.received_wrong_cid_queue
+        for index, (recipient, _) in enumerate(queue):
+            if recipient is target:
+                return queue.pop(index)[1]
+        if transport.socket is None:
+            return None
+        with DefaultSelector() as selector:
+            selector.register(transport.socket, EVENT_READ)
+            if not selector.select(timeout=0):
+                return None
+
+        # On an empty heartbeat ACK, read the next frame on the next cycle
+        # instead of waiting a full socket timeout for it under the lock.
+        retry = transport.retry
+        try:
+            transport.set_retry(False)
+            # Read one frame on the gateway. A child receive() waits for
+            # another frame after a different child's message. Set aside
+            # already decoded messages under the same socket lock.
+            transport.received_wrong_cid_queue = []
+            result = transport.receive()
+        finally:
+            transport.received_wrong_cid_queue = queue
+            transport.set_retry(retry)
+
+        if isinstance(result, dict) and "dps" in result:
+            recipient = result.get("device", False)
+            if recipient is not target:
+                queue.append((recipient, result))
+                del queue[:-100]  # Match TinyTuya's queue bound.
+                return None
+        return result
 
     async def async_receive(self):
         """Receive messages from a persistent connection asynchronously."""
@@ -365,7 +422,20 @@ class TuyaLocalDevice(object):
                     self._last_full_poll = 0  # ensure we start with a full poll
 
                 needs_full_poll = now - self._last_full_poll > self._POLLING_INTERVAL
-                if now - last_cache > self._POLLING_INTERVAL or (
+                if persist and self._write_check_at and now >= self._write_check_at:
+                    # Give pushes a chance, then check stale state once early and
+                    # once at overlay expiry. Never replay a command to verify it.
+                    self._write_check_at = (
+                        self._write_expiry if now < self._write_expiry else 0
+                    )
+                    if not self._write_check_at:
+                        # Even an empty ACK or failed poll must not leave the
+                        # optimistic state visible in Home Assistant.
+                        for entity in self._children:
+                            entity.async_schedule_update_ha_state()
+                    poll = await self._async_socket_job(self._api.status)
+                    full_poll = True
+                elif now - last_cache > self._POLLING_INTERVAL or (
                     persist and needs_full_poll
                 ):
                     if (
@@ -389,14 +459,12 @@ class TuyaLocalDevice(object):
                     last_heartbeat = now  # reset heartbeat timer on full poll
                 elif persist:
                     if now - last_heartbeat > self._HEARTBEAT_INTERVAL:
-                        await self._hass.async_add_executor_job(
+                        await self._async_socket_job(
                             self._api.heartbeat,
                             True,
                         )
                         last_heartbeat = now
-                    poll = await self._hass.async_add_executor_job(
-                        self._api.receive,
-                    )
+                    poll = await self._async_socket_job(self._receive_if_ready)
                     # Ignore Payload error 904, as 3.4 protocol devices seem to return
                     # this when there is no new data, instead of just returning nothing.
                     if poll and "Err" in poll and poll["Err"] == "904":
@@ -449,7 +517,7 @@ class TuyaLocalDevice(object):
                 if self._api.parent:
                     self._api.parent.set_socketPersistent(False)
                 raise
-            except BaseException as t:
+            except Exception as t:
                 _LOGGER.exception(
                     "%s receive loop error %s:%s",
                     self.name,
@@ -560,6 +628,7 @@ class TuyaLocalDevice(object):
     def _reset_cached_state(self):
         self._cached_state = {"updated_at": 0}
         self._pending_updates = {}
+        self._write_check_at = self._write_expiry = 0
         self._last_connection = 0
         self._last_full_poll = 0
 
@@ -604,8 +673,21 @@ class TuyaLocalDevice(object):
         if len(properties) == 0:
             return
 
-        self._add_properties_to_pending_updates(properties)
-        await self._debounce_sending_updates()
+        request = self._add_properties_to_pending_updates(properties)
+        try:
+            await self._debounce_sending_updates()
+        except CancelledError:
+            self._discard_unsent(request)
+            raise
+
+    def _discard_unsent(self, request):
+        for key, item in request.items():
+            if not item["sent"]:
+                # Another caller may have captured this request in a batch
+                # that is still waiting for the gateway.
+                item["cancelled"] = True
+                if self._pending_updates.get(key) is item:
+                    del self._pending_updates[key]
 
     def _add_properties_to_pending_updates(self, properties):
         now = time()
@@ -623,6 +705,7 @@ class TuyaLocalDevice(object):
             self.name,
             log_json(pending_updates),
         )
+        return {key: pending_updates[key] for key in properties}
 
     def _remove_properties_from_pending_updates(self, data):
         self._pending_updates = {
@@ -630,6 +713,9 @@ class TuyaLocalDevice(object):
             for key, value in self._pending_updates.items()
             if key not in data or not value["sent"] or data[key] != value["value"]
         }
+
+        if not any(item["sent"] for item in self._pending_updates.values()):
+            self._write_check_at = 0
 
     async def _debounce_sending_updates(self):
         now = time()
@@ -646,29 +732,59 @@ class TuyaLocalDevice(object):
         await self._send_pending_updates()
 
     async def _send_pending_updates(self):
-        pending_properties = self._get_unsent_properties()
+        # Only one caller can select an unsent batch at a time, even while
+        # the previous caller is waiting on the gateway or retrying.
+        async with self._write_lock:
+            batch = {
+                key: item
+                for key, item in self._get_pending_updates().items()
+                if not item["sent"]
+            }
+            if not batch:
+                return
+            attempted = False
 
-        _LOGGER.debug(
-            "%s sending dps update: %s",
-            self.name,
-            log_json(pending_properties),
-        )
+            def send():
+                nonlocal attempted
+                attempted = True
+                return self._set_values(batch)
 
-        await self._retry_on_failed_connection(
-            lambda: self._set_values(pending_properties),
-            "Failed to update device state.",
-        )
+            try:
+                await self._retry_on_failed_connection(
+                    send, "Failed to update device state.", write=True
+                )
+            finally:
+                # The worker may finish with an error after its caller is
+                # cancelled. Do not retry its batch on the next command.
+                if attempted:
+                    self._discard_unsent(batch)
 
-    def _set_values(self, properties):
-        self._api.set_multiple_values(properties, nowait=True)
+    def _set_values(self, batch):
+        batch = {key: item for key, item in batch.items() if not item.get("cancelled")}
+        if not batch:
+            return None
+        properties = {key: item["value"] for key, item in batch.items()}
+        retry_limit = self._api.sendRetryLimit
+        try:
+            self._api.set_sendRetryLimit(0)
+            response = self._api.set_multiple_values(properties, nowait=True)
+        finally:
+            self._api.set_sendRetryLimit(retry_limit)
+        if isinstance(response, dict) and ("Error" in response or "Err" in response):
+            return response
         now = time()
         self._last_connection = now
-        pending_updates = self._get_pending_updates()
-        for key in properties.keys():
-            pending_updates[key]["updated_at"] = now
-            pending_updates[key]["sent"] = True
+        # A newer request replaces the record for its DP. Never look it up
+        # again by key when marking this particular write as sent.
+        for item in batch.values():
+            item["updated_at"] = now
+            item["sent"] = True
+        if any(key in self._cached_state for key in batch):
+            self._write_check_at = now + 0.5
+            self._write_expiry = now + self._FAKE_IT_TIMEOUT
+        return response
 
-    async def _retry_on_failed_connection(self, func, error_message):
+    async def _retry_on_failed_connection(self, func, error_message, *, write=False):
         if self._api_protocol_version_index is None:
             await self._rotate_api_protocol_version()
         auto = (self._protocol_configured == "auto") and (
@@ -690,12 +806,13 @@ class TuyaLocalDevice(object):
         for i in range(connections):
             try:
                 if not self._hass.is_stopping:
-                    async with self._api_lock:
-                        retval = await self._hass.async_add_executor_job(func)
-                    if isinstance(retval, dict) and "Error" in retval:
+                    retval = await self._async_socket_job(func)
+                    if isinstance(retval, dict) and (
+                        "Error" in retval or "Err" in retval
+                    ):
                         last_err_code = retval.get("Err")
                         last_err_msg = retval.get("Error")
-                        if last_err_code == "900":
+                        if last_err_code == "900" and not write:
                             # Some devices (e.g. IR/RF remotes) never return
                             # status data; error 900 is their normal response
                             # to a status query. Treat as reachable with no
@@ -703,13 +820,13 @@ class TuyaLocalDevice(object):
                             self._cached_state["updated_at"] = time()
                             retval = None
                         else:
-                            raise AttributeError(retval["Error"])
+                            raise AttributeError(last_err_msg or last_err_code)
                     self._api_protocol_working = True
                     self._api_working_protocol_failures = 0
                     return retval
-            except BaseException as e:
+            except Exception as e:
                 _LOGGER.debug(
-                    "Retrying after exception %s %s (%d/%d)",
+                    "Connection exception %s %s (%d/%d)",
                     type(e).__name__,
                     e,
                     i,
@@ -720,8 +837,15 @@ class TuyaLocalDevice(object):
                 if self._api.parent:
                     self._api.parent.set_socketPersistent(False)
 
-                if i + 1 == connections:
+                # Retrying a nowait write can repeat a non-idempotent action.
+                if write or i + 1 == connections:
+                    queued = {
+                        key: item
+                        for key, item in self._pending_updates.items()
+                        if not item["sent"]
+                    }
                     self._reset_cached_state()
+                    self._pending_updates = queued
                     self._api_working_protocol_failures += 1
                     if (
                         self._api_working_protocol_failures
@@ -749,6 +873,8 @@ class TuyaLocalDevice(object):
                     else:
                         _LOGGER.debug(log_format, *log_args)
 
+                if write:
+                    return
                 if not self._api_protocol_working:
                     await self._rotate_api_protocol_version()
 
@@ -758,13 +884,6 @@ class TuyaLocalDevice(object):
 
     def _get_pending_properties(self):
         return {key: prop["value"] for key, prop in self._get_pending_updates().items()}
-
-    def _get_unsent_properties(self):
-        return {
-            key: info["value"]
-            for key, info in self._get_pending_updates().items()
-            if not info["sent"]
-        }
 
     def _get_pending_updates(self):
         now = time()
@@ -824,15 +943,13 @@ class TuyaLocalDevice(object):
         else:
             self._api.disabledetect = True
 
-        await self._hass.async_add_executor_job(
-            self._api.set_version,
-            new_version,
-        )
-        if self._api.parent:
-            await self._hass.async_add_executor_job(
-                self._api.parent.set_version,
-                new_version,
-            )
+        def set_version():
+            # Protocol 3.2 can query the device to detect available DPs.
+            self._api.set_version(new_version)
+            if self._api.parent:
+                self._api.parent.set_version(new_version)
+
+        await self._async_socket_job(set_version)
 
     @staticmethod
     def get_key_for_value(obj, value, fallback=None):

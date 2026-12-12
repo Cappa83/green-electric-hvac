@@ -1,9 +1,11 @@
 import asyncio
 import logging
+import socket
 from time import time
 
 import pytest
 from homeassistant.core import CoreState
+from tinytuya import Device, TuyaMessage, pack_message
 
 from custom_components.tuya_local.const import CONF_DEVICE_ID, DOMAIN
 from custom_components.tuya_local.device import TuyaLocalDevice, async_delete_device
@@ -389,7 +391,7 @@ def test_set_values(subject, mock_api):
     }
 
     # call the function under test
-    subject._set_values({"1": "sample"})
+    subject._set_values(subject._pending_updates.copy())
 
     # did it send what it was asked?
     mock_api().set_multiple_values.assert_called_once_with({"1": "sample"}, nowait=True)
@@ -629,6 +631,7 @@ async def test_async_receive(subject, mock_api, mocker):
     # Set up preconditions
     mock_api().status.return_value = {"dps": {"1": "INIT", "2": 2}}
     mock_api().receive.return_value = {"1": "UPDATED"}
+    mocker.patch.object(subject, "_receive_if_ready", side_effect=mock_api().receive)
     subject._running = True
     subject._cached_state = {"updated_at": 0}
     # Call the function under test
@@ -754,3 +757,246 @@ async def test_refresh_error_914_stays_quiet_when_rotating_protocols(
         await subject.async_refresh()
 
     assert caplog.text == ""
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_overlapping_writes_keep_new_value(subject, mock_api, failure):
+    """Replacing a DP during a write must not acknowledge or discard its replacement."""
+    api = mock_api()
+    subject._SINGLE_PROTO_CONNECTION_ATTEMPTS = 1
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def hold_first_job(func, *args):
+        if not started.is_set():
+            started.set()
+            await finish.wait()
+        return func(*args)
+
+    subject._hass.async_add_executor_job.side_effect = hold_first_job
+    api.set_multiple_values.side_effect = [{"Err": "914"} if failure else None, None]
+    subject._add_properties_to_pending_updates({"2": 210})
+    async with asyncio.timeout(3):
+        first = asyncio.create_task(subject._send_pending_updates())
+        await started.wait()
+        subject._add_properties_to_pending_updates({"2": 230})
+        finish.set()
+        await first
+        await subject._send_pending_updates()
+    assert [c.args[0] for c in api.set_multiple_values.call_args_list] == [
+        {"2": 210},
+        {"2": 230},
+    ]
+    assert subject._pending_updates["2"]["sent"]
+
+
+async def test_two_waiting_writers_send_one_batch(subject, mock_api):
+    """Debounced callers may both be waiting for the same socket."""
+    subject._add_properties_to_pending_updates({"1": False})
+    async with subject._api_lock:
+        tasks = [asyncio.create_task(subject._send_pending_updates()) for _ in range(2)]
+        await asyncio.sleep(0)
+    await asyncio.gather(*tasks)
+    mock_api().set_multiple_values.assert_called_once_with({"1": False}, nowait=True)
+
+
+@pytest.mark.parametrize("error", [{"Err": "914"}, {"Error": "network"}])
+async def test_failed_write_does_not_report_success(subject, mock_api, error):
+    mock_api().set_multiple_values.return_value = error
+    await subject.async_set_property("1", True)
+    mock_api().set_multiple_values.assert_called_once_with({"1": True}, nowait=True)
+    assert subject._api_working_protocol_failures == 1
+    assert subject.get_property("1") is None
+
+
+def test_receive_waits_for_readability_and_restores_retry(subject, mock_api):
+    api = mock_api()
+    api.parent = None
+    api.retry = True
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        api.socket = reader
+        assert subject._receive_if_ready() is None
+        api.receive.assert_not_called()
+        writer.sendall(b"x")
+        api.receive.side_effect = OSError
+        with pytest.raises(OSError):
+            subject._receive_if_ready()
+        assert [c.args for c in api.set_retry.call_args_list] == [(False,), (True,)]
+
+
+def test_receive_checks_queued_frames_for_this_child(subject, mock_api, mocker):
+    api = mock_api()
+    gateway = api.parent
+    gateway.socket = None
+    gateway.received_wrong_cid_queue = [(mocker.Mock(), {"1": True})]
+    assert subject._receive_if_ready() is None
+    api.receive.assert_not_called()
+    gateway.received_wrong_cid_queue.append((api, {"1": False}))
+    assert subject._receive_if_ready() == {"1": False}
+    assert len(gateway.received_wrong_cid_queue) == 1
+
+
+async def test_cancelled_socket_job_does_not_unlock_running_worker(subject, mocker):
+    job = asyncio.get_running_loop().create_future()
+    mocker.patch.object(subject._hass, "async_add_executor_job", return_value=job)
+    task = asyncio.create_task(subject._async_socket_job(subject._api.receive))
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert subject._api_lock.locked()
+    job.set_result(None)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not subject._api_lock.locked()
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_stale_write_check_is_bounded(subject, mock_api, mocker, confirmed):
+    """Stop rechecking on a matching report or at optimistic state expiry."""
+    clock = mocker.patch("custom_components.tuya_local.device.time", return_value=100)
+    api = mock_api()
+    api.set_multiple_values.return_value = None
+    api.status.return_value = {"dps": {"2": 210 if confirmed else 230}}
+    subject._cached_state = {"2": 230, "updated_at": 100}
+    subject._last_full_poll = 100
+    subject._running = True
+    await subject.async_set_property("2", 210)
+    loop = subject.async_receive()
+    try:
+        async with asyncio.timeout(2):
+            clock.return_value = 100.6
+            poll = await anext(loop)
+            subject._remove_properties_from_pending_updates(poll)
+            if not confirmed:
+                assert subject._write_check_at == 105
+                clock.return_value = 105.1
+                poll = await anext(loop)
+                subject._remove_properties_from_pending_updates(poll)
+                assert subject.get_property("2") == 230
+            assert not subject._write_check_at
+            assert api.status.call_count == (1 if confirmed else 2)
+            api.set_multiple_values.assert_called_once_with({"2": 210}, nowait=True)
+    finally:
+        await loop.aclose()
+
+
+def test_gateway_routes_interleaved_child_pushes(subject, mocker):
+    """The first reader must not wait for or steal a sibling's message."""
+    gateway = Device("gateway", "127.0.0.1", "0" * 16, version=3.1)
+    gateway.set_socketPersistent(True)
+    first = Device("a", cid="a", parent=gateway)
+    second = Device("b", cid="b", parent=gateway)
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        reader.settimeout(0.2)
+        gateway.socket = reader
+        receive = mocker.spy(gateway, "_receive")
+        subject._api = first
+        for seq, cid in enumerate([b"b", b"a"], 1):
+            payload = b"\x00" * 4 + b'{"cid":"' + cid + b'","dps":{"1":true}}'
+            writer.sendall(pack_message(TuyaMessage(seq, 8, 0, payload, 0)))
+            if seq == 1:
+                assert subject._receive_if_ready() is None
+                assert receive.call_count == 1
+            else:
+                assert subject._receive_if_ready()["device"] is first
+
+        subject._api = gateway
+        assert subject._receive_if_ready() is None
+        subject._api = second
+        assert subject._receive_if_ready()["device"] is second
+        assert subject._receive_if_ready() is None
+        assert receive.call_count == 2
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_cancelled_rejected_batch_is_not_replayed(subject, mock_api, replace):
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def hold(func, *args):
+        started.set()
+        await finish.wait()
+        return func(*args)
+
+    subject._hass.async_add_executor_job.side_effect = hold
+    api = mock_api()
+    api.set_multiple_values.side_effect = [{"Err": "914"}, None]
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(subject.async_set_properties({"1": True, "2": 1}))
+        await started.wait()
+        task.cancel()
+        if replace:
+            subject._add_properties_to_pending_updates({"1": False})
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await subject.async_set_property("3", 50)
+    assert [c.args[0] for c in api.set_multiple_values.call_args_list] == [
+        {"1": True, "2": 1},
+        {"1": False, "3": 50} if replace else {"3": 50},
+    ]
+
+
+async def test_cancelled_debounce_keeps_other_requests(subject, mock_api):
+    task = asyncio.create_task(subject.async_set_property("1", True))
+    await asyncio.sleep(0)
+    subject._add_properties_to_pending_updates({"2": 1})
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await subject._send_pending_updates()
+    mock_api().set_multiple_values.assert_called_once_with({"2": 1}, nowait=True)
+
+
+async def test_write_timeout_no_replay_and_restores_retry(subject, mocker):
+    api = subject._api = Device("dev", "127.0.0.1", "0" * 16, version=3.1)
+    api.set_socketRetryLimit(1)
+    mocker.patch.object(api, "_get_socket", return_value=True)
+    mocker.patch.object(api, "_check_socket_close")
+    sock = api.socket = mocker.Mock()
+    sock.sendall.side_effect = TimeoutError
+    await subject.async_set_property("1", True)
+    sock.sendall.assert_called_once()
+    assert api.sendRetryLimit is None
+    assert subject.get_property("1") is None
+
+
+async def test_expired_write_updates_entity_even_on_empty_ack(
+    subject, mock_api, mocker
+):
+    clock = mocker.patch("custom_components.tuya_local.device.time", return_value=100)
+    api = mock_api()
+    api.set_multiple_values.return_value = None
+    entity = mocker.Mock()
+    subject._children.append(entity)
+    subject._cached_state = {"2": 230, "updated_at": 100}
+    subject._last_full_poll = 100
+    subject._running = True
+    await subject.async_set_property("2", 210)
+
+    def empty_ack():
+        subject._running = False
+        return None
+
+    api.status.side_effect = empty_ack
+    clock.return_value = 105.1
+    async with asyncio.timeout(2):
+        async for _ in subject.async_receive():
+            pytest.fail("Empty ACK should not produce an event")
+    entity.async_schedule_update_ha_state.assert_called_once_with()
+    assert subject.get_property("2") == 230
+
+
+async def test_cancelled_request_in_batch_waiting_for_gateway(subject, mock_api):
+    subject._cached_state = {"1": False, "2": False, "updated_at": time()}
+    async with asyncio.timeout(3):
+        async with subject._api_lock:
+            first = asyncio.create_task(subject.async_set_property("1", True))
+            second = asyncio.create_task(subject.async_set_property("2", True))
+            while not subject._write_lock.locked():
+                await asyncio.sleep(0)
+            second.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second
+        await first
+    mock_api().set_multiple_values.assert_called_once_with({"1": True}, nowait=True)
