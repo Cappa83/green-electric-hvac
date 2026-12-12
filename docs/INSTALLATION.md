@@ -34,7 +34,11 @@ required for local communication.
 
 Until automatic onboarding is released, choose **Manual setup** only if the
 device ID, local key, protocol version, and local network address are already
-known. These values are device credentials; do not post them in public issues.
+known. Keep these credentials private. During setup the unit must be discoverable
+on the local network. Home Assistant checks that its device ID, address, product
+ID and required data points agree. If discovery is blocked, check LAN broadcast
+reachability before retrying. Changing the host or local key also requires this
+check. Existing entries continue to start and reload without a new scan.
 
 ## Coexistence and existing devices
 

@@ -165,10 +165,7 @@ class GreenElectricLANRediscovery:
                 # the user may want to see, and config entries commonly run at
                 # log level WARNING (which would suppress INFO).
                 _LOGGER.warning(
-                    "%s: LAN IP changed to %s (was %s); updating configuration",
-                    entry.title,
-                    ip,
-                    current,
+                    "LAN IP changed for a Green Electric device, updating configuration"
                 )
                 # Write the new host wherever it currently takes effect: always
                 # to data, and also to options when options carries the host

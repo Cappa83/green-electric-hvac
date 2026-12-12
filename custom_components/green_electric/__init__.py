@@ -46,7 +46,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up one Green Electric HVAC device."""
     device_id = get_device_id(entry.data)
-    _LOGGER.debug("Setting up Green Electric device %s", device_id)
+    _LOGGER.debug("Setting up Green Electric device")
     await async_start_discovery(hass)
     config = {**entry.data, **entry.options, "name": entry.title}
 
@@ -75,7 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload one Green Electric HVAC device."""
     device_id = get_device_id(entry.data)
-    _LOGGER.debug("Unloading Green Electric device %s", device_id)
+    _LOGGER.debug("Unloading Green Electric device")
     domain_data = hass.data.get(DOMAIN, {})
     data = domain_data.get(device_id)
     if data is None:
@@ -114,5 +114,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_update_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reload a Green Electric entry after its options change."""
-    _LOGGER.debug("Updating Green Electric device %s", get_device_id(entry.data))
+    _LOGGER.debug("Updating Green Electric device")
     hass.config_entries.async_schedule_reload(entry.entry_id)

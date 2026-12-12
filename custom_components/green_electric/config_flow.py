@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import socket
 from collections import OrderedDict
 from typing import Any
 
@@ -51,7 +52,6 @@ from .green_electric_provisioner import (
 )
 from .helpers.config import get_device_id
 from .helpers.device_config import get_config
-from .helpers.log import log_json
 
 _LOGGER = logging.getLogger(__name__)
 DEVICE_DETAILS_URL = "https://github.com/Cappa83/green-electric-hvac/blob/main/docs/INSTALLATION.md#manual-setup"
@@ -72,7 +72,6 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         self.green_electric = None
         self.__cloud_devices = {}
         self.__discovered_device = None
-        self.__green_electric_email = None
         self.__green_electric_challenge = None
 
     async def async_step_integration_discovery(self, discovery_info):
@@ -185,7 +184,6 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 {"base": "green_electric_service_unavailable"}
             )
 
-        self.__green_electric_email = user_input[CONF_EMAIL].strip()
         self.__green_electric_challenge = challenge
         return await self.async_step_green_electric_otp()
 
@@ -209,7 +207,7 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Complete Green Electric onboarding and continue with local setup."""
-        if not self.__green_electric_challenge or not self.__green_electric_email:
+        if not self.__green_electric_challenge:
             return self._show_green_electric_account_form()
         if user_input is None:
             return self._show_green_electric_otp_form()
@@ -218,16 +216,14 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             devices = await self.green_electric.async_complete(
                 self.__green_electric_challenge, user_input[CONF_OTP].strip()
             )
-        except InvalidOtp:
-            return self._show_green_electric_otp_form(
-                {"base": "green_electric_invalid_otp"}
-            )
-        except ExpiredChallenge:
-            self.__green_electric_email = None
+        except (InvalidOtp, ExpiredChallenge) as err:
             self.__green_electric_challenge = None
-            return self._show_green_electric_account_form(
-                {"base": "green_electric_expired_challenge"}
+            reason = (
+                "green_electric_invalid_otp"
+                if isinstance(err, InvalidOtp)
+                else "green_electric_expired_challenge"
             )
+            return self._show_green_electric_account_form({"base": reason})
         except RateLimited:
             return self._show_green_electric_otp_form(
                 {"base": "green_electric_rate_limited"}
@@ -242,7 +238,6 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             existing = domain_data.get(device["id"])
             device["exists"] = bool(existing and existing.get("device"))
         self.__cloud_devices = devices
-        self.__green_electric_email = None
         self.__green_electric_challenge = None
         return await self.async_step_choose_device()
 
@@ -306,32 +301,20 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
 
     async def async_step_search(self, user_input=None):
         if user_input is not None:
-            # Current IP is the WAN IP which is of no use. Need to try and discover to the local IP.
-            # This scan will take 18s with the default settings. If we cannot find the device we
-            # will just leave the IP address blank and hope the user can discover the IP by other
-            # means such as router device IP assignments.
-            _LOGGER.debug(
-                f"Scanning network to get IP address for {self.__discovered_device.get('id', 'DEVICE_KEY_UNAVAILABLE')}."
+            device = self.__discovered_device
+            local = await self.hass.async_add_executor_job(
+                scan_for_device, device["id"]
             )
-            self.__discovered_device["ip"] = ""
-            try:
-                local_device = await self.hass.async_add_executor_job(
-                    scan_for_device, self.__discovered_device.get("id")
-                )
-            except OSError:
-                local_device = {"ip": None, "version": ""}
-
-            if local_device.get("ip"):
-                _LOGGER.debug(f"Found: {local_device}")
-                self.__discovered_device["ip"] = local_device.get("ip")
-                self.__discovered_device["version"] = local_device.get("version")
-                self.__discovered_device["local_product_id"] = local_device.get(
+            if local.get("ip"):
+                device["ip"] = local["ip"]
+                device["version"] = local.get("version")
+                device["local_product_id"] = local.get("product_id") or local.get(
                     "productKey"
                 )
-            else:
-                _LOGGER.warning(
-                    f"Could not find device: {self.__discovered_device.get('id', 'DEVICE_KEY_UNAVAILABLE')}"
-                )
+                if not valid_scan(local, device["id"]) or device[
+                    "local_product_id"
+                ] != device.get("product_id"):
+                    return self.async_abort(reason="not_supported")
             return await self.async_step_local()
 
         return self.async_show_form(
@@ -364,6 +347,11 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             proto = user_input.get(CONF_PROTOCOL_VERSION)
             if proto != "auto":
                 user_input[CONF_PROTOCOL_VERSION] = float(proto)
+            product_id = await self.hass.async_add_executor_job(
+                verified_product_id, user_input, self.__discovered_device
+            )
+            if not product_id:
+                return self.async_abort(reason="not_supported")
             self.device = await async_test_connection(user_input, self.hass)
             if self.device:
                 self.data = user_input
@@ -379,15 +367,7 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                         **self.data,
                         CONF_PROTOCOL_VERSION: self._auto_detected_protocol,
                     }
-                if self.__discovered_device:
-                    if self.__discovered_device.get("product_id"):
-                        self.device.set_detected_product_id(
-                            self.__discovered_device.get("product_id")
-                        )
-                    if self.__discovered_device.get("local_product_id"):
-                        self.device.set_detected_product_id(
-                            self.__discovered_device.get("local_product_id")
-                        )
+                self.device.set_detected_product_id(product_id)
                 await self.async_set_unique_id(get_device_id(user_input))
                 self._abort_if_unique_id_configured()
                 return await self.async_step_select_type()
@@ -433,7 +413,6 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
 
         all_matches = []
         best_match = 0
-        best_matching_type = None
         best_matching_key = None
 
         for dev_type in await self.device.async_possible_types():
@@ -453,38 +432,11 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 all_matches.append((SelectOptionDict(value=key, label=label), q))
                 if q > best_match:
                     best_match = q
-                    best_matching_type = dev_type.config_type
                     best_matching_key = key
 
         all_matches.sort(key=lambda x: x[1], reverse=True)
         type_options = [opt for opt, _ in all_matches]
 
-        best_match = int(best_match)
-        dps = self.device._get_cached_state()
-        if self.__discovered_device:
-            _LOGGER.warning(
-                "Adding %s device with product id %s",
-                self.__discovered_device.get("product_name", "UNKNOWN"),
-                self.__discovered_device.get("product_id", "UNKNOWN"),
-            )
-            if self.__discovered_device.get(
-                "local_product_id"
-            ) and self.__discovered_device.get(
-                "local_product_id"
-            ) != self.__discovered_device.get("product_id"):
-                _LOGGER.warning(
-                    "Local product id differs from cloud: %s",
-                    self.__discovered_device.get("local_product_id"),
-                )
-        _LOGGER.warning(
-            "Device matches %s with quality of %d%%. LOCAL DPS: %s",
-            best_matching_type,
-            best_match,
-            log_json(dps),
-        )
-        _LOGGER.warning(
-            "Include the previous redacted log messages with a report to https://github.com/Cappa83/green-electric-hvac/issues/",
-        )
         if type_options:
             detected = getattr(self, "_auto_detected_protocol", None)
             schema = vol.Schema(
@@ -565,8 +517,23 @@ class OptionsFlowHandler(OptionsFlow):
             if proto != "auto":
                 user_input[CONF_PROTOCOL_VERSION] = float(proto)
             config = {**config, **user_input}
+            changed_target = any(
+                config[key]
+                != self.config_entry.options.get(key, self.config_entry.data.get(key))
+                for key in (CONF_HOST, CONF_LOCAL_KEY)
+            )
+            if changed_target:
+                product_id = await self.hass.async_add_executor_job(
+                    verified_product_id, config
+                )
+                if not product_id:
+                    return self.async_abort(reason="not_supported")
             device = await async_test_connection(config, self.hass)
             if device:
+                if changed_target:
+                    device.set_detected_product_id(product_id)
+                    if not await device.async_possible_types():
+                        return self.async_abort(reason="not_supported")
                 return self.async_create_entry(title="", data=user_input)
             else:
                 errors["base"] = "connection"
@@ -644,7 +611,7 @@ async def async_test_connection(config: dict, hass: HomeAssistant):
                     retval = device
                     break
             except Exception as e:
-                _LOGGER.debug("Protocol %s test failed with %s %s", proto, type(e), e)
+                _LOGGER.debug("Protocol %s test failed (%s)", proto, type(e).__name__)
             if device is not None:
                 device._api.set_socketPersistent(False)
                 if device._api.parent:
@@ -659,7 +626,7 @@ async def async_test_connection(config: dict, hass: HomeAssistant):
             await device.async_refresh()
             retval = device if device.has_returned_state else None
         except Exception as e:
-            _LOGGER.warning("Connection test failed with %s %s", type(e), e)
+            _LOGGER.warning("Connection test failed (%s)", type(e).__name__)
 
     if existing and existing.get("device"):
         _LOGGER.info("Restarting device after test")
@@ -669,4 +636,45 @@ async def async_test_connection(config: dict, hass: HomeAssistant):
 
 
 def scan_for_device(devid):
-    return tinytuya.find_device(dev_id=devid)
+    try:
+        return tinytuya.find_device(dev_id=devid) or {}
+    except OSError:
+        return {}
+
+
+def valid_scan(scan, device_id):
+    """Check both TinyTuya find_device and raw discovery field names."""
+    return (
+        scan.get("id", scan.get("gwId")) == device_id
+        and bool(scan.get("ip"))
+        and (scan.get("product_id") or scan.get("productKey")) in SUPPORTED_PRODUCT_IDS
+    )
+
+
+def verified_product_id(config, discovered=None):
+    """Bind the product to the submitted device and host before local setup."""
+    device_id = config[CONF_DEVICE_ID]
+    host = config[CONF_HOST]
+    if not device_id or not host:
+        return None
+    if discovered and discovered["id"] != device_id:
+        return None
+    if discovered and discovered.get("ip"):
+        address = discovered["ip"]
+        product_id = discovered.get("local_product_id")
+    else:
+        scan = scan_for_device(device_id)
+        if not valid_scan(scan, device_id):
+            return None
+        address = scan["ip"]
+        product_id = scan.get("product_id") or scan.get("productKey")
+    if product_id not in SUPPORTED_PRODUCT_IDS:
+        return None
+    if discovered and discovered.get("product_id", product_id) != product_id:
+        return None
+    try:
+        if host != address and socket.gethostbyname(host) != address:
+            return None
+    except OSError, UnicodeError:
+        return None
+    return product_id

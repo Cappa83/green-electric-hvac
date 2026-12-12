@@ -106,10 +106,27 @@ class InMemoryChallengeStore:
         self._max_entries = max_entries
         self._records: dict[bytes, tuple[Identity, float]] = {}
         self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+
+    def _schedule_expiry(self, delay: float) -> None:
+        # Keep a single wakeup per store, without capturing any identity.
+        timer = threading.Timer(delay, self._expire)
+        timer.daemon = True
+        timer.start()
+        self._timer = timer
+
+    def _expire(self) -> None:
+        with self._lock:
+            self._timer = None
+            now = self._clock()
+            self._prune(now)
+            if self._records:
+                deadline = min(end for _, end in self._records.values())
+                self._schedule_expiry(deadline - now)
 
     def issue(self, identity: Identity) -> StartedChallenge:
-        now = self._clock()
         with self._lock:
+            now = self._clock()
             self._prune(now)
             if len(self._records) >= self._max_entries:
                 raise RateLimitExceeded(60)
@@ -121,6 +138,8 @@ class InMemoryChallengeStore:
                     )
                 digest = hashlib.sha256(token.encode("ascii")).digest()
                 if digest not in self._records:
+                    if self._timer is None:
+                        self._schedule_expiry(self.ttl_seconds)
                     self._records[digest] = (identity, now + self.ttl_seconds)
                     break
             else:
@@ -131,8 +150,8 @@ class InMemoryChallengeStore:
         if not isinstance(token, str) or not _CHALLENGE_RE.fullmatch(token):
             raise InvalidChallenge("Invalid challenge")
         digest = hashlib.sha256(token.encode("ascii")).digest()
-        now = self._clock()
         with self._lock:
+            now = self._clock()
             record = self._records.pop(digest, None)
         if record is None or record[1] <= now:
             raise InvalidChallenge("Invalid challenge")

@@ -63,7 +63,7 @@
     },
     "error": {
       "green_electric_not_configured": "Automatic Green Electric onboarding is not available in this build.",
-      "green_electric_invalid_otp": "The verification code is invalid.",
+      "green_electric_invalid_otp": "The verification code is invalid. Request a new code.",
       "green_electric_expired_challenge": "The verification request expired. Request a new code.",
       "green_electric_rate_limited": "Too many requests were made. Wait before trying again.",
       "green_electric_service_unavailable": "The Green Electric provisioning service is unavailable.",

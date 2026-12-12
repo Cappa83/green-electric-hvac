@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from asyncio.exceptions import CancelledError
+from selectors import EVENT_READ, DefaultSelector
 from threading import Lock
 from time import time
 
@@ -151,13 +152,8 @@ class GreenElectricDevice(object):
                             "tuyadevicelock": self._api_lock,
                         }
         except Exception as e:
-            _LOGGER.error(
-                "%s: %s while initialising device %s",
-                type(e).__name__,
-                e,
-                dev_id,
-            )
-            raise e
+            _LOGGER.error("Device initialization failed (%s)", type(e).__name__)
+            raise
 
         # we handle retries at a higher level so we can rotate protocol version
         self._api.set_socketRetryLimit(1)
@@ -289,16 +285,12 @@ class GreenElectricDevice(object):
         try:
             async for poll in self.async_receive():
                 if isinstance(poll, dict):
-                    _LOGGER.debug(
-                        "%s received %s",
-                        self.name,
-                        log_json(poll),
-                    )
                     full_poll = poll.pop("full_poll", False)
                     self._remember_reported_properties(poll)
                     self._cached_state = self._cached_state | poll
                     self._cached_state["updated_at"] = time()
                     self._remove_properties_from_pending_updates(poll)
+                    self._get_pending_updates()  # expire stale optimistic values before publishing
 
                     for entity in self._children:
                         # let entities trigger off poll contents directly
@@ -319,12 +311,6 @@ class GreenElectricDevice(object):
                                 if not dp.persist and dp.id not in poll:
                                     self._cached_state.pop(dp.id, None)
                         entity.schedule_update_ha_state()
-                else:
-                    _LOGGER.debug(
-                        "%s received non data %s",
-                        self.name,
-                        log_json(poll),
-                    )
             _LOGGER.warning("%s receive loop has terminated", self.name)
 
         except Exception as t:
@@ -345,13 +331,32 @@ class GreenElectricDevice(object):
 
     def pause(self):
         self._temporary_poll = True
-        _LOGGER.debug("%s pausing connection temporarily", self.name, False)
+        _LOGGER.debug("%s pausing connection temporarily", self.name)
         self._api.set_socketPersistent(False)
         if self._api.parent:
             self._api.parent.set_socketPersistent(False)
 
     def resume(self):
         self._temporary_poll = False
+
+    def _receive_if_ready(self):
+        """Keep idle reads and empty heartbeat ACKs from blocking the writer."""
+        transport = self._api.parent or self._api
+        if transport.socket is None:
+            return None
+        with DefaultSelector() as selector:
+            selector.register(transport.socket, EVENT_READ)
+            if not selector.select(timeout=0):
+                return None
+
+        # A heartbeat may have no payload. TinyTuya normally waits for a
+        # second frame in that case. Leave it for the next readable cycle.
+        retry = transport.retry
+        try:
+            transport.set_retry(False)
+            return self._api.receive()
+        finally:
+            transport.set_retry(retry)
 
     async def async_receive(self):
         """Receive messages from a persistent connection asynchronously."""
@@ -392,8 +397,12 @@ class GreenElectricDevice(object):
                     self._last_full_poll = 0  # ensure we start with a full poll
 
                 needs_full_poll = now - self._last_full_poll > self._CACHE_TIMEOUT
+                # The first response can still contain the pre-command state.
+                # Re-read while the optimistic value is visible, never re-send.
+                checking_write = self._last_full_poll < self._control_refresh_deadline
                 if (
                     self._control_refresh_requested
+                    or (checking_write and now - self._last_full_poll >= 1)
                     or now - last_cache > self._CACHE_TIMEOUT
                     or (persist and needs_full_poll)
                 ):
@@ -425,14 +434,14 @@ class GreenElectricDevice(object):
                         )
                         last_heartbeat = now
                     poll = await self._async_socket_job(
-                        self._api.receive,
+                        self._receive_if_ready,
                     )
                     # Ignore Payload error 904, as 3.4 protocol devices seem to return
                     # this when there is no new data, instead of just returning nothing.
                     if poll and "Err" in poll and poll["Err"] == "904":
                         poll = None
                 else:
-                    force_backoff = True
+                    force_backoff = not checking_write
                     poll = None
 
                 if poll:
@@ -455,12 +464,6 @@ class GreenElectricDevice(object):
                         else:
                             _LOGGER.debug(
                                 "%s error reading: %s", self.name, poll["Error"]
-                            )
-                        if "Payload" in poll and poll["Payload"]:
-                            _LOGGER.debug(
-                                "%s err payload: %s",
-                                self.name,
-                                poll["Payload"],
                             )
                     else:
                         if "dps" in poll:
@@ -628,6 +631,7 @@ class GreenElectricDevice(object):
     def _reset_cached_state(self):
         self._reported_state = ({}, {})
         self._control_refresh_requested = False
+        self._control_refresh_deadline = 0
         self._cached_state = {"updated_at": 0}
         self._pending_updates = {}
         self._last_connection = 0
@@ -660,15 +664,6 @@ class GreenElectricDevice(object):
                     new_state.get("Err"),
                     new_state.get("Error", "message not provided"),
                 )
-        _LOGGER.debug(
-            "%s refreshed device state: %s",
-            self.name,
-            log_json(new_state),
-        )
-        _LOGGER.debug(
-            "new state (incl pending): %s",
-            log_json(self._get_cached_state()),
-        )
         return new_state
 
     async def async_set_properties(self, properties):
@@ -702,6 +697,9 @@ class GreenElectricDevice(object):
             if key not in data or not value["sent"] or data[key] != value["value"]
         }
 
+        if not any(item["sent"] for item in self._pending_updates.values()):
+            self._control_refresh_deadline = 0
+
     async def _debounce_sending_updates(self):
         now = time()
         since = now - self._last_connection
@@ -722,20 +720,23 @@ class GreenElectricDevice(object):
         # from the concurrent receive loop. Serialize all socket transactions
         # and collect the still-unsent batch only after obtaining ownership.
         async with self._api_lock:
-            pending_properties = self._get_unsent_properties()
-            if not pending_properties:
+            # Each enqueue creates a new record. Keep the actual records for
+            # this transaction, including across executor delays and retries.
+            batch = {
+                key: item
+                for key, item in self._get_pending_updates().items()
+                if not item["sent"]
+            }
+            if not batch:
                 return
-            _LOGGER.debug(
-                "%s sending dps update: %s",
-                self.name,
-                log_json(pending_properties),
-            )
             await self._retry_on_failed_connection(
-                lambda: self._set_values(pending_properties),
+                lambda: self._set_values(batch),
                 "Failed to update device state.",
+                write_batch=batch,
             )
 
-    def _set_values(self, properties):
+    def _set_values(self, batch):
+        properties = {key: item["value"] for key, item in batch.items()}
         try:
             self._lock.acquire()
             response = self._api.set_multiple_values(properties, nowait=True)
@@ -752,15 +753,17 @@ class GreenElectricDevice(object):
                 self._control_refresh_requested = True
             now = time()
             self._last_connection = now
-            pending_updates = self._get_pending_updates()
-            for key in properties.keys():
-                pending_updates[key]["updated_at"] = now
-                pending_updates[key]["sent"] = True
+            self._control_refresh_deadline = now + self._FAKE_IT_TIMEOUT
+            for item in batch.values():
+                item["updated_at"] = now
+                item["sent"] = True
             return response
         finally:
             self._lock.release()
 
-    async def _retry_on_failed_connection(self, func, error_message):
+    async def _retry_on_failed_connection(
+        self, func, error_message, *, write_batch=None
+    ):
         if self._api_protocol_version_index is None:
             await self._rotate_api_protocol_version()
         auto = (self._protocol_configured == "auto") and (
@@ -804,9 +807,8 @@ class GreenElectricDevice(object):
                     return retval
             except Exception as e:
                 _LOGGER.debug(
-                    "Retrying after exception %s %s (%d/%d)",
+                    "Retrying after exception %s (%d/%d)",
                     type(e).__name__,
-                    e,
                     i,
                     connections,
                 )
@@ -816,7 +818,16 @@ class GreenElectricDevice(object):
                     self._api.parent.set_socketPersistent(False)
 
                 if i + 1 == connections:
+                    # A failed transaction invalidates its own optimistic
+                    # state, never commands still waiting for the socket.
+                    queued = {
+                        key: item
+                        for key, item in self._pending_updates.items()
+                        if not item["sent"]
+                        and (write_batch is None or write_batch.get(key) is not item)
+                    }
                     self._reset_cached_state()
+                    self._pending_updates = queued
                     self._api_working_protocol_failures += 1
                     if (
                         self._api_working_protocol_failures
@@ -853,13 +864,6 @@ class GreenElectricDevice(object):
 
     def _get_pending_properties(self):
         return {key: prop["value"] for key, prop in self._get_pending_updates().items()}
-
-    def _get_unsent_properties(self):
-        return {
-            key: info["value"]
-            for key, info in self._get_pending_updates().items()
-            if not info["sent"]
-        }
 
     def _get_pending_updates(self):
         now = time()
@@ -939,7 +943,6 @@ class GreenElectricDevice(object):
 def setup_device(hass: HomeAssistant, config: dict):
     """Setup a tuya device based on passed in config."""
 
-    _LOGGER.info("Creating device: %s", get_device_id(config))
     hass.data[DOMAIN] = hass.data.get(DOMAIN, {})
     device = GreenElectricDevice(
         config[CONF_NAME],
@@ -964,7 +967,6 @@ def setup_device(hass: HomeAssistant, config: dict):
 
 async def async_delete_device(hass: HomeAssistant, config: dict):
     device_id = get_device_id(config)
-    _LOGGER.info("Deleting device: %s", device_id)
     domain_data = hass.data.get(DOMAIN, {})
     device_entry = domain_data.get(device_id)
     if device_entry is None:

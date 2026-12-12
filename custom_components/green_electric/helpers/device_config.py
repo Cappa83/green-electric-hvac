@@ -136,14 +136,15 @@ class GreenElectricDeviceConfig:
             yield GreenElectricEntityConfig(self, e)
 
     def matches(self, dps, product_ids):
-        """Determine whether this config matches the provided dps map or
-        product ids."""
-        product_match = False
-        if product_ids:
-            for p in self._config.get("products", []):
-                if p.get("id", "MISSING_ID!?!") in product_ids:
-                    product_match = True
+        """Require a verified product and the complete local schema for setup."""
+        return (
+            bool(product_ids)
+            and all(self.matches_product(pid) for pid in product_ids)
+            and self.matches_schema(dps)
+        )
 
+    def matches_schema(self, dps):
+        """Check data points independently for offline profile diagnostics."""
         required_dps = self._get_required_dps()
 
         missing_dps = [dp for dp in required_dps if dp.id not in dps.keys()]
@@ -165,14 +166,9 @@ class GreenElectricDeviceConfig:
                 self.name,
                 [{dp.id: dp.type.__name__} for dp in incorrect_type_dps],
             )
-            if product_match:
-                _LOGGER.warning(
-                    "Product matches %s but dps mismatched",
-                    self.name,
-                )
             return False
 
-        return product_match or len(missing_dps) == 0
+        return not missing_dps
 
     def matches_product(self, product_id):
         """Whether this config lists the given Tuya product id in `products`."""
@@ -215,11 +211,8 @@ class GreenElectricDeviceConfig:
 
     def match_quality(self, dps, product_ids=None):
         """Determine the match quality for the provided dps map and product ids."""
-        product_match = 0
-        if product_ids:
-            for p in self._config.get("products", []):
-                if p.get("id", "MISSING_ID!?!") in product_ids:
-                    product_match = 101
+        if product_ids is not None:
+            return 101 if self.matches(dps, product_ids) else 0
 
         keys = list(dps.keys())
         matched = []
@@ -227,13 +220,13 @@ class GreenElectricDeviceConfig:
             keys.remove("updated_at")
         total = len(keys)
         if total < 1:
-            return product_match
+            return 0
 
         for e in self.all_entities():
-            if not self._entity_match_analyse(e, keys, matched, dps, product_match > 0):
+            if not self._entity_match_analyse(e, keys, matched, dps, False):
                 return 0
 
-        return product_match or round((total - len(keys)) * 100 / total)
+        return round((total - len(keys)) * 100 / total)
 
     def product_display_entries(self, product_ids=None):
         """Return distinct (manufacturer, model) pairs for display in the config flow.
@@ -1191,7 +1184,13 @@ def possible_matches(dps, product_ids=None):
     for cfg in available_configs():
         parsed = GreenElectricDeviceConfig(cfg)
         try:
-            if parsed.matches(dps, product_ids):
+            # Offline utilities pass no product list. Devices always pass a
+            # list, including an empty one when their identity is unknown.
+            if (
+                parsed.matches_schema(dps)
+                if product_ids is None
+                else parsed.matches(dps, product_ids)
+            ):
                 yield parsed
         except TypeError:
             _LOGGER.error("Parse error in %s", cfg)

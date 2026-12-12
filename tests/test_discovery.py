@@ -78,8 +78,9 @@ async def test_sweep_updates_unreachable_changed_host(hass, caplog, mocker):
 
     assert entry.data[CONF_HOST] == "192.168.1.55"
     # The IP change must be visible even when the entry runs at WARNING.
-    assert "192.168.1.55" in caplog.text
-    assert "192.168.1.10" in caplog.text
+    assert "LAN IP changed" in caplog.text
+    assert "192.168.1.55" not in caplog.text
+    assert "192.168.1.10" not in caplog.text
 
 
 @pytest.mark.asyncio

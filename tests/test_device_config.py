@@ -618,9 +618,9 @@ def test_configs_can_be_matched():
 
 
 def test_match_quality():
-    """The Green Electric product ID is an authoritative profile match."""
+    """Product identity alone cannot override missing or incompatible data."""
     cfg = get_config("green_electric_hvac")
-    assert cfg.match_quality({}, [PRODUCT_ID]) == 101
+    assert cfg.match_quality({}, [PRODUCT_ID]) == 0
     assert cfg.match_quality({"1": "wrong_type"}, [PRODUCT_ID]) == 0
 
 
@@ -875,7 +875,13 @@ def test_default_without_mapping(mocker):
 def test_matching_with_product_id():
     """The Green Electric product ID matches the only shipped profile."""
     cfg = get_config("green_electric_hvac")
-    assert cfg.matches({}, [PRODUCT_ID])
+    dps = {dp.id: dp.type() for dp in cfg._get_required_dps()}
+    assert cfg.matches(dps, [PRODUCT_ID])
+    assert cfg.match_quality(dps, [PRODUCT_ID]) == 101
+    for products in ([], None, ["foreign"], [PRODUCT_ID, "foreign"]):
+        assert not cfg.matches(dps, products)
+    for key in dps:
+        assert not cfg.matches({k: v for k, v in dps.items() if k != key}, [PRODUCT_ID])
 
 
 def test_matched_product_id_with_conflict_rejected():

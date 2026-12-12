@@ -86,3 +86,27 @@ def test_redacting_filter_removes_email_and_named_secrets() -> None:
     assert "123456" not in rendered
     assert "abcdefghijklmnop" not in rendered
     assert "session-value" not in rendered
+
+
+def test_idle_challenges_expire_without_more_requests() -> None:
+    """One wakeup handles successive deadlines even if traffic stops."""
+    from unittest.mock import patch
+
+    now = [0.0]
+    store = InMemoryChallengeStore(ttl_seconds=30, clock=lambda: now[0])
+    with patch("green_electric_provisioner.security.threading.Timer") as timer:
+        store.issue(Identity("first@example.invalid", "49"))
+        now[0] = 10
+        store.issue(Identity("second@example.invalid", "49"))
+        timer.assert_called_once_with(30, store._expire)
+        timer.return_value.start.assert_called_once()
+        now[0] = 30
+        timer.call_args.args[1]()
+        assert len(store._records) == 1
+        assert next(iter(store._records.values()))[0].email == "second@example.invalid"
+        timer.assert_called_with(10, store._expire)
+        now[0] = 40
+        timer.call_args.args[1]()
+        assert not store._records
+        assert store._timer is None
+        assert timer.call_count == 2

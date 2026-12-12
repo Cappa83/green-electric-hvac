@@ -63,7 +63,7 @@
     },
     "error": {
       "green_electric_not_configured": "Die automatische Green-Electric-Einrichtung ist in diesem Build noch nicht verfügbar.",
-      "green_electric_invalid_otp": "Der Verifikationscode ist ungültig.",
+      "green_electric_invalid_otp": "Der Verifikationscode ist ungültig. Fordere einen neuen Code an.",
       "green_electric_expired_challenge": "Die Verifikationsanfrage ist abgelaufen. Fordere einen neuen Code an.",
       "green_electric_rate_limited": "Zu viele Anfragen. Warte vor dem nächsten Versuch.",
       "green_electric_service_unavailable": "Der Green-Electric-Einrichtungsdienst ist nicht verfügbar.",
