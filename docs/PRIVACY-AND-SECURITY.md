@@ -1,58 +1,32 @@
 # Privacy and security
 
-## Scope
+## Manual setup in version 0.1.0
 
-Green Electric HVAC supports one verified Green Electric split-air-conditioner
-schema. It has a dedicated Home Assistant domain and a manufacturer-specific
-account flow. Generic devices and standard consumer-app accounts are outside
-scope.
+Home Assistant listens for local device discovery broadcasts. During setup it
+checks that the device ID, address and product match the selected Green Electric
+split air conditioner. The integration uses the local key to connect to the
+unit and read its data points.
 
-## Data flow
+The configuration entry contains the device ID, local key, address, protocol
+version and other device settings. Home Assistant needs these values after a
+restart. Protect the configuration directory and its backups.
 
-During automatic onboarding, Home Assistant sends the account email address and
-numeric calling code to the disclosed provisioning endpoint. The endpoint asks
-the OEM cloud to deliver a short-lived verification code. Home Assistant then
-sends that code with the short-lived challenge. Only supported Green Electric
-device records are returned.
+The integration does not ask for a Green Electric account, request a
+verification code or connect to a provisioning service in this release.
+Local control and status updates use the device's network connection. The
+appliance may independently contact its manufacturer's cloud.
 
-After selection, the Home Assistant config entry stores the device ID, local
-key, protocol version, and local network address required for direct local
-communication. It does not store the account email, verification code, OEM
-session, or provisioning challenge.
+## Account setup is disabled
 
-| Data | Retention |
-| --- | --- |
-| Email and calling code | In memory for the onboarding attempt |
-| Verification code | In memory until use, cancellation, or timeout |
-| OEM cloud session | Server memory until completion or timeout |
-| Unselected device metadata | Not retained by Home Assistant |
-| Selected device ID and local key | Home Assistant config entry |
-| Shared OEM signing material | Service side only; never in HACS artifacts |
+The [account setup design](OEM-ONBOARDING.md) describes a possible future
+service. No endpoint is configured in the public integration. Before an
+account option can be offered, the operator must disclose the data it
+processes, retention limits and a contact for incidents.
 
-## Trust boundaries
+## Reporting problems
 
-The onboarding path includes Home Assistant, the narrowly scoped provisioning
-service, and the manufacturer OEM cloud. Transport encryption does not prevent
-the provisioning operator from temporarily processing onboarding data. The
-operator and retention policy must therefore be disclosed before activation.
-
-The service must reject arbitrary cloud operations, isolate challenges, expire
-state, avoid body logging, rate-limit requests, filter the supported product ID,
-and support service-side secret rotation without a HACS update.
-
-## Local control
-
-After setup, commands and state updates use the local device protocol. This
-does not prove that the appliance itself is offline or prevent separate vendor
-cloud traffic. Network isolation is an independent decision and must be tested
-against the appliance's behavior.
-
-## User responsibilities
-
-- Protect Home Assistant backups and configuration storage.
-- Never publish account data, device IDs, local keys, or unredacted diagnostics.
-- Re-pair a unit after suspected local-key disclosure.
-- Read release notes and create a backup before release-candidate updates.
-
-No onboarding telemetry is implemented. Adding telemetry would require a
-separate explicit opt-in design and documented data inventory.
+- Remove device IDs, addresses, local keys, account information and other
+  household identifiers before sharing any report or diagnostic file.
+- Report vulnerabilities through the [security policy](../SECURITY.md).
+- If a local key may have been disclosed, re-pair the device and update its
+  credentials in Home Assistant.

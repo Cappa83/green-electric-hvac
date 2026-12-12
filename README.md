@@ -1,5 +1,6 @@
 # Green Electric HVAC for Home Assistant
 
+<!-- ha-marketplace:exclude-start -->
 <p align="center">
   <img src="custom_components/green_electric/brand/logo@2x.png" width="180" alt="Green Electric manufacturer-app icon">
 </p>
@@ -7,92 +8,86 @@
 [![HACS validation](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hacs-validate.yml/badge.svg)](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hacs-validate.yml)
 [![hassfest](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hassfest-validate.yml/badge.svg)](https://github.com/Cappa83/green-electric-hvac/actions/workflows/hassfest-validate.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
+<!-- ha-marketplace:exclude-end -->
 
-Green Electric HVAC is an independent Home Assistant integration for locally
-controlling supported Green Electric split air conditioners. It is deliberately
-limited to Green Electric's manufacturer-specific app and device schema.
+Control a Green Electric split air conditioner over your local network.
+Set the operating mode, target temperature, fan speed and airflow direction
+in Home Assistant. The integration also exposes display and sound settings,
+sleep mode and fault indicators.
 
 > [!IMPORTANT]
-> This project is in release-candidate development. No stable release has been
-> published. Automatic account onboarding remains unavailable until the
-> privacy-limited provisioning endpoint has been deployed and approved.
+> You need the **device ID and local key** for your air conditioner.
+> Version 0.1.0 supports manual setup only. It cannot sign in to a Green
+> Electric account or retrieve a local key for you.
 
-## Supported scope
+## Supported devices
 
-- Manufacturer: Green Electric
-- Device class: split air conditioner
-- Verified product ID: `hw50w7qvxluhslkk`
-- Home Assistant domain: `green_electric`
-- Control after setup: direct communication on the local network
+Only Green Electric split units with product ID `hw50w7qvxluhslkk` and the
+[matching data points](custom_components/green_electric/devices/green_electric_hvac.yaml)
+are supported. The integration checks the device ID, address and product
+reported on your network, then verifies the required data points. Other
+manufacturers and standard Tuya or Smart Life accounts are outside its scope.
 
-Other manufacturers, generic devices, and accounts from the standard Tuya or
-Smart Life apps are outside this project's scope. A device is accepted only if
-it matches the verified Green Electric product ID and data-point schema.
-
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
-[![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
+Back up Home Assistant first. On Home Assistant 2026.11 or later, open
+**Settings > Marketplace** and search for **Green Electric HVAC**. If it is
+missing, use **Add from link** with
+`https://github.com/Cappa83/green-electric-hvac` and select **Integration**.
 
-After HACS installation and a Home Assistant restart, add the integration:
+[![Open Green Electric HVAC in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
 
-[![Add Green Electric HVAC to Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=green_electric)
+On Home Assistant 2026.8 through 2026.10, use HACS 2.0 or later.
 
-Read [Installation](docs/INSTALLATION.md) before using the release candidate.
+[![Open Green Electric HVAC in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
 
-## Setup paths
+Install the integration and restart Home Assistant if prompted.
 
-The intended automatic setup is ADB-free:
+[![Add Green Electric HVAC to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=green_electric)
+<!-- ha-marketplace:exclude-end -->
 
-1. Enter the account email address and numeric calling code used by the Green
-   Electric app.
-2. Request and enter the short-lived verification code.
-3. Select a supported Green Electric air conditioner.
-4. Home Assistant stores only the selected device credentials required for
-   subsequent local communication.
+## Manual setup
 
-The public HACS package contains no reusable OEM signing key. Automatic setup
-therefore uses a narrow provisioning service which permits only account
-verification and supported-device import. Until that endpoint is released, the
-flow fails closed. Advanced manual setup remains available to users who already
-possess the device ID and local key.
+1. Close the manufacturer app. Check that Home Assistant can discover the
+   unit on the local network.
+2. Open **Green Electric HVAC** under **Settings > Devices & services**.
+   Add the integration if setup has not opened automatically.
+3. Enter or confirm the device ID and local address, then enter the local
+   key. Leave the protocol version on **auto** unless you know the version.
+4. Confirm the detected profile and name the air conditioner.
 
-## Coexistence
+See the [installation guide](docs/INSTALLATION.md) for troubleshooting,
+updates and rollback.
 
-This integration is independent and can be installed alongside other local
-device integrations. It neither replaces nor modifies their files or config
-entries. Do not configure the same physical Green Electric unit in two local
-integrations at once, because concurrent polling and commands can interfere.
+## Existing installations
 
-## Privacy, updates, and security
+Green Electric HVAC uses its own `green_electric` domain. It leaves entries
+from other integrations untouched and does not migrate entities or history.
+Use only one local integration per physical unit to avoid conflicting
+connections. This release requires `tinytuya==1.21.2`. Check for conflicting
+requirements if other integrations use the same library.
 
-- Email address, verification code, and cloud session are used only during the
-  onboarding attempt and are not written to the Home Assistant config entry.
-- Device ID and local key are sensitive and must never be posted in issues or
-  logs.
-- HACS updates replace integration files, but keep Home Assistant config
-  entries. The Green Electric profile is shipped in this repository, so no
-  manual file patch is needed after updates.
-- Local control does not by itself prevent the appliance from contacting its
-  vendor cloud.
+## Privacy and support
 
-See [Privacy and security](docs/PRIVACY-AND-SECURITY.md), [OEM onboarding](docs/OEM-ONBOARDING.md),
-and [Security policy](SECURITY.md).
+Home Assistant stores the device ID, local key and connection settings in the
+configuration entry. Commands and status updates travel directly between
+Home Assistant and the appliance. The appliance may still contact the
+manufacturer independently.
+
+Report reproducible bugs in [GitHub Issues](https://github.com/Cappa83/green-electric-hvac/issues).
+Remove credentials, device IDs, local addresses and private information from
+reports and logs. See [Privacy and security](docs/PRIVACY-AND-SECURITY.md)
+and the [security policy](SECURITY.md) for private vulnerability reporting.
 
 ## Technical origin and license
 
-All credit for the original local-protocol foundation goes to
-[make-all/tuya-local](https://github.com/make-all/tuya-local), Jason Rumney, and
-its contributors. Their work made this manufacturer-specific integration
-possible. The projects remain separate integrations with different
-supported-device scopes and configuration domains. See
-[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) and [LICENSE.md](LICENSE.md).
+Green Electric HVAC is an independent, manufacturer-specific fork of
+[make-all/tuya-local](https://github.com/make-all/tuya-local). Credit for the
+local-protocol foundation goes to Jason Rumney and the upstream contributors.
+See [Acknowledgements](ACKNOWLEDGEMENTS.md) and the [MIT license](LICENSE.md)
+for the original copyright notices and credits.
 
-Green Electric, Tuya, Smart Life, Home Assistant, and HACS are trademarks of
-their respective owners. This community project is not affiliated with or
-endorsed by those companies or projects.
-
-## Support
-
-Use [GitHub Issues](https://github.com/Cappa83/green-electric-hvac/issues)
-for reproducible Green Electric HVAC bugs. Never include credentials,
-verification codes, session data, device IDs, local keys, or unredacted logs.
+Green Electric, Tuya, Smart Life, Home Assistant and HACS are trademarks of
+their respective owners. This community project is independent of those
+companies and projects.

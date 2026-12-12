@@ -57,10 +57,14 @@ jobs:
 
       - name: Create GitHub release
         run: |
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" --generate-notes \
-              --prerelease --title "$GITHUB_REF_NAME"
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          flags=(--verify-tag --title "$GITHUB_REF_NAME")
+          if [[ -s "$notes" ]]; then
+            flags+=(--notes-file "$notes")
           else
-            gh release create "$GITHUB_REF_NAME" --generate-notes \
-              --title "$GITHUB_REF_NAME"
+            flags+=(--generate-notes)
           fi
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}"

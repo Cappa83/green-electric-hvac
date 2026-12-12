@@ -2,10 +2,10 @@
 
 ## Status
 
-The integration code contains the Green Electric email-and-verification-code
-flow, but it fails closed until an approved provisioning endpoint is configured.
-It must not be described as available to end users before that endpoint,
-security review, and full release tests exist.
+Green Electric HVAC 0.1.0 opens [manual setup](INSTALLATION.md#manual-setup)
+directly. The account flow is hidden because no provisioning endpoint is
+configured. This document describes the design and requirements for a future
+release.
 
 ## Why a dedicated flow is required
 
@@ -18,7 +18,7 @@ Local communication requires a device ID and per-device local key. Reusable OEM
 application signing material must not be distributed in the public HACS
 package, source tree, browser code, or release artifacts.
 
-## User flow
+## Planned user flow
 
 1. Select Green Electric account setup.
 2. Enter the email address and numeric calling code used by the manufacturer
@@ -42,7 +42,8 @@ packet capture, or APK analysis.
 
 ## Release gate
 
-Automatic onboarding may be released only after clean-install, expiry,
-cancellation, rejection, re-pairing, and rotation tests pass; English and German
-texts match the actual service; no shared secret appears in source or artifacts;
-and HACS, hassfest, lint, unit, integration, and upgrade validation all pass.
+Before enabling account setup, test a clean install, expiry, cancellation,
+rejection, re-pairing and secret rotation. Verify the English and German texts
+against the service, complete a security review and check the source and
+artifacts for shared secrets. Run HACS, hassfest, lint, unit, integration and
+upgrade checks.

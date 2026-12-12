@@ -106,8 +106,29 @@ async def start_account_flow(hass):
 
 
 @pytest.mark.asyncio
-async def test_user_flow_offers_only_green_electric_and_manual(hass):
+async def test_unconfigured_flow_opens_local_form_directly(hass, mocker):
+    """A local-only build must not ask for account information."""
+    client = mocker.patch.object(config_flow, "GreenElectricProvisioner")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "user"}
+    )
+    assert result["step_id"] == "local"
+    assert set(result["data_schema"].schema) == {
+        CONF_DEVICE_ID,
+        CONF_HOST,
+        CONF_LOCAL_KEY,
+        CONF_PROTOCOL_VERSION,
+        CONF_POLL_ONLY,
+    }
+    client.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_user_flow_offers_only_green_electric_and_manual(hass, mocker):
     """The integration must not expose standard Tuya or Smart Life onboarding."""
+    mocker.patch.object(
+        config_flow, "GREEN_ELECTRIC_PROVISIONER_URL", "https://provisioner.example"
+    )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": "user"}
     )
@@ -119,8 +140,11 @@ async def test_user_flow_offers_only_green_electric_and_manual(hass):
 
 
 @pytest.mark.asyncio
-async def test_manual_mode_opens_advanced_local_form(hass):
-    """Manual credentials remain available as an advanced recovery path."""
+async def test_manual_mode_opens_advanced_local_form(hass, mocker):
+    """Manual setup remains available when an endpoint is configured."""
+    mocker.patch.object(
+        config_flow, "GREEN_ELECTRIC_PROVISIONER_URL", "https://provisioner.example"
+    )
     flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     result = await hass.config_entries.flow.async_configure(
         flow["flow_id"], user_input={"setup_mode": "manual"}
@@ -129,9 +153,13 @@ async def test_manual_mode_opens_advanced_local_form(hass):
 
 
 @pytest.mark.asyncio
-async def test_unconfigured_provisioner_fails_closed(hass):
-    """No public endpoint means the account flow remains unavailable."""
+async def test_unconfigured_provisioner_fails_closed(hass, mocker):
+    """Reject account submission if the endpoint is disabled during setup."""
+    mocker.patch.object(
+        config_flow, "GREEN_ELECTRIC_PROVISIONER_URL", "https://provisioner.example"
+    )
     flow_id = await start_account_flow(hass)
+    mocker.patch.object(config_flow, "GREEN_ELECTRIC_PROVISIONER_URL", "")
     result = await hass.config_entries.flow.async_configure(
         flow_id,
         user_input={CONF_EMAIL: "person@example.com", CONF_COUNTRY_CODE: "49"},
@@ -453,7 +481,7 @@ async def test_manual_rejects_unverified_device(hass, mocker, change):
     connect = mocker.patch.object(config_flow, "async_test_connection")
     flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     configure = hass.config_entries.flow.async_configure
-    await configure(flow["flow_id"], user_input={"setup_mode": "manual"})
+    assert flow["step_id"] == "local"
     result = await configure(flow["flow_id"], user_input=local_data())
     assert result["reason"] == "not_supported"
     connect.assert_not_called()
@@ -506,7 +534,7 @@ async def test_local_setup_checks_real_profile(
         DOMAIN, context={"source": source}, data=discovery if source != "user" else None
     )
     configure = hass.config_entries.flow.async_configure
-    await configure(flow["flow_id"], user_input={"setup_mode": "manual"})
+    assert flow["step_id"] == "local"
     result = await configure(flow["flow_id"], user_input=local_data())
     assert scan.call_count == int(source == "user")
     if not complete:

@@ -31,7 +31,7 @@
       },
       "local": {
         "title": "Lokalen Zugriff einrichten",
-        "description": "{device_name}[Voraussetzungen für die manuelle Einrichtung]({device_details_url})",
+        "description": "{device_name}Gib die Geräte-ID, die lokale Adresse und den lokalen Schlüssel ein. Home Assistant muss die Klimaanlage im lokalen Netzwerk finden können. [Voraussetzungen für die manuelle Einrichtung]({device_details_url})",
         "data": {
           "host": "IP-Adresse oder Hostname",
           "device_id": "Geräte-ID",

@@ -7,7 +7,6 @@ from typing import Any
 import tinytuya
 import voluptuous as vol
 from homeassistant.config_entries import (
-    CONN_CLASS_LOCAL_PUSH,
     ConfigEntry,
     ConfigFlow,
     OptionsFlow,
@@ -60,7 +59,6 @@ DEVICE_DETAILS_URL = "https://github.com/Cappa83/green-electric-hvac/blob/main/d
 class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 1
-    CONNECTION_CLASS = CONN_CLASS_LOCAL_PUSH
     device = None
     data = {}
 
@@ -107,6 +105,10 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             self.hass.data[DOMAIN] = {}
         if self.hass.data[DOMAIN].get(DATA_STORE) is None:
             self.hass.data[DOMAIN][DATA_STORE] = {}
+
+        # Skip the chooser when local setup is the only available path.
+        if not GREEN_ELECTRIC_PROVISIONER_URL.strip():
+            return await self.async_step_local()
 
         if user_input is not None:
             mode = user_input.get("setup_mode")

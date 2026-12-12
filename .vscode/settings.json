@@ -13,6 +13,6 @@
   "pylint.importStrategy": "fromEnvironment",
   "python.linting.lintOnSave": true,
   "yaml.schemas": {
-    "./custom_components/tuya_local/devices/device_config_schema.json": "/devices/*.yaml"
+    "./custom_components/green_electric/devices/device_config_schema.json": "/custom_components/green_electric/devices/*.yaml"
   }
 }

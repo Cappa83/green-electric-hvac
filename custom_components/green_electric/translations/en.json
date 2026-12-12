@@ -31,7 +31,7 @@
       },
       "local": {
         "title": "Configure local access",
-        "description": "{device_name}[Manual setup requirements]({device_details_url})",
+        "description": "{device_name}Enter the device ID, local address and local key. Home Assistant must be able to discover the air conditioner on your network. [Manual setup requirements]({device_details_url})",
         "data": {
           "host": "IP address or hostname",
           "device_id": "Device ID",

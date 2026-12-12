@@ -1,60 +1,87 @@
-# Installation
+# Install Green Electric HVAC
 
-## Current status
+## Before you start
 
-Green Electric HVAC is release-candidate software. It supports only the
-verified Green Electric split-air-conditioner profile with product ID
-`hw50w7qvxluhslkk`. Automatic account onboarding is not usable until the public
-provisioning endpoint is deployed and approved.
+- Use Home Assistant 2026.8.0 or later and create a backup.
+- Confirm that your Green Electric split air conditioner uses product ID
+  `hw50w7qvxluhslkk`. Setup checks the product and its required data points.
+- Have the **device ID and local key** ready. You need the local network
+  address as well if discovery does not fill it in. Keep these details private.
+- Version 0.1.0 cannot sign in to a Green Electric account or retrieve a local
+  key. Standard Tuya and Smart Life accounts are unsupported.
+- If another integration already controls the unit, review
+  [existing installations](#existing-installations) before proceeding.
 
-## Install through HACS
+## Marketplace on Home Assistant 2026.11 and later
 
-1. Create a current Home Assistant backup.
-2. Add this repository as a custom HACS integration:
+1. Open **Settings > Marketplace** and search for **Green Electric HVAC**.
+2. If the repository is missing, choose **Add from link** and enter
+   `https://github.com/Cappa83/green-electric-hvac`. Connect GitHub if
+   prompted and select **Integration** if asked for a type.
 
-   [![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
+   [![Open Green Electric HVAC in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
 
-3. Download **Green Electric HVAC** and restart Home Assistant.
-4. Add the integration:
+3. Open the repository, select **Install** and follow the prompts. Restart
+   Home Assistant if requested. Continue with [manual setup](#manual-setup).
 
-   [![Add Green Electric HVAC to Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=green_electric)
+See the [Home Assistant Marketplace guide](https://www.home-assistant.io/integrations/marketplace/)
+for details about GitHub access and updates.
 
-## Automatic setup
+## HACS on Home Assistant 2026.8 through 2026.10
 
-When the provisioning endpoint is released, choose **Green Electric account**,
-enter the email address and numeric calling code used in the Green Electric
-manufacturer app, then enter the received verification code. The flow lists
-only devices with the supported product ID.
+1. Open HACS 2.0 or later. Search for **Green Electric HVAC**. If it is
+   missing, add the repository below as a custom integration.
 
-Account email, verification code, and cloud session are not stored in the Home
-Assistant config entry. The service returns only the selected device material
-required for local communication.
+   [![Open Green Electric HVAC in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Cappa83&repository=green-electric-hvac&category=integration)
+
+2. Download the integration and restart Home Assistant.
 
 ## Manual setup
 
-Until automatic onboarding is released, choose **Manual setup** only if the
-device ID, local key, protocol version, and local network address are already
-known. Keep these credentials private. During setup the unit must be discoverable
-on the local network. Home Assistant checks that its device ID, address, product
-ID and required data points agree. If discovery is blocked, check LAN broadcast
-reachability before retrying. Changing the host or local key also requires this
-check. Existing entries continue to start and reload without a new scan.
+1. Close the manufacturer app so that it does not hold a local connection
+   to the air conditioner. Home Assistant must be able to receive the unit's
+   discovery broadcasts on the local network.
+2. If setup has not opened, go to **Settings > Devices & services**.
+   Select the discovered unit or **Add integration > Green Electric HVAC**.
 
-## Coexistence and existing devices
+   [![Add Green Electric HVAC to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=green_electric)
 
-The integration domain is `green_electric`. It can coexist with other local
-device integrations because it has its own package and config entries. Existing
-entries from another integration are not silently adopted or modified.
+3. Enter or confirm the **Device ID** and **IP address or hostname**.
+   Enter the unit's **Local key**. Leave **Protocol version** on **auto**
+   unless you know the version. Leave **Poll only** off for local push updates.
+4. Submit the form. Home Assistant checks that discovery matches the device
+   ID, address and supported product ID. It connects to the unit to verify
+   the required data points.
+5. Confirm the detected profile and choose a name. The device page should
+   show a climate entity and the settings available for your unit.
 
-A deliberate migration tool will be required to transfer an already configured
-unit while preserving entity history and automations. Until that migration has
-been tested and released, keep the existing entry active and do not configure
-the same physical unit twice.
+## Troubleshooting
+
+- **Unsupported device during setup.** Verify the device ID and local address.
+  Even manual setup requires local discovery. Check that broadcasts from the
+  air conditioner reach Home Assistant. A different product or an incomplete
+  set of required data points also stops setup.
+- **Connection failed.** Check the local key, close other clients and try
+  automatic protocol detection. Re-pairing the unit can change its local key.
+- **Changed address or local key.** Update local access in the existing
+  integration entry. Home Assistant verifies the unit again before applying
+  changes. Normal startups and reloads can use the saved entry.
+
+## Existing installations
+
+The integration uses its own `green_electric` directory and configuration
+entries. It does not import data or history from another integration.
+If your current setup works, keep it in place until you have a migration
+plan for entity references and automations. Never connect two local
+integrations to the same physical unit at once.
+
+Home Assistant can share Python libraries across integrations. This release
+requires `tinytuya==1.21.2`. Another integration that requires a different
+version may conflict with it.
 
 ## Updates and rollback
 
-HACS updates the files under `custom_components/green_electric` and preserves
-Home Assistant config entries. Read the release notes and create a backup before
-upgrading a release candidate. To roll back, select the previous repository
-release in HACS, restart Home Assistant, and restore the backup if that release
-cannot read a newer config-entry format.
+Read the release notes and create a backup before updating. Install the
+update through the Marketplace or HACS and restart Home Assistant. Check
+that the device is available and that its state updates. To roll back,
+restore the Home Assistant backup taken before the update.
