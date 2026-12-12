@@ -4,6 +4,7 @@ import socket
 from time import time
 
 import pytest
+from homeassistant.const import UnitOfTemperature
 
 # from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from custom_components.green_electric.const import CONF_DEVICE_ID, DOMAIN
@@ -862,6 +863,47 @@ async def test_socket_job_cancellation_drains_worker_before_releasing_lock(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not subject._api_lock.locked()
+
+
+@pytest.mark.parametrize(
+    ("flags", "unit", "current", "target", "step", "requested", "encoded"),
+    [
+        (0, UnitOfTemperature.CELSIUS, 20, 21, 0.5, 22.5, 225),
+        (2097152, UnitOfTemperature.FAHRENHEIT, 68, 70, 1, 73, 730),
+    ],
+)
+async def test_native_temperatures(
+    subject, mock_api, flags, unit, current, target, step, requested, encoded
+):
+    """Expose the appliance unit and encode each setpoint exactly once."""
+    from homeassistant.components.climate import ClimateEntity
+
+    from custom_components.green_electric.climate import GreenElectricClimate
+    from custom_components.green_electric.helpers.device_config import get_config
+
+    subject._cached_state = {
+        "1": True,
+        "2": target * 10,
+        "3": 20,
+        "4": "hot",
+        "110": flags,
+        "updated_at": time(),
+    }
+    config = get_config("green_electric_hvac")
+    climate = GreenElectricClimate(
+        subject, next(e for e in config.all_entities() if e.entity == "climate")
+    )
+    assert climate.native_temperature_unit == unit
+    assert climate.native_current_temperature == current
+    assert climate.native_target_temperature == target
+    assert climate.target_temperature_step == step
+    if not hasattr(ClimateEntity, "native_temperature_unit"):
+        assert climate.temperature_unit == unit
+        assert climate.current_temperature == current
+        assert climate.target_temperature == target
+
+    await climate.async_set_temperature(temperature=requested)
+    mock_api().set_multiple_values.assert_called_once_with({"2": encoded}, nowait=True)
 
 
 @pytest.mark.asyncio
