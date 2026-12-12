@@ -1,12 +1,16 @@
 import asyncio
 import logging
+import socket
 from time import time
 
 import pytest
 
 # from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
-from custom_components.tuya_local.const import CONF_DEVICE_ID, DOMAIN
-from custom_components.tuya_local.device import TuyaLocalDevice, async_delete_device
+from custom_components.green_electric.const import CONF_DEVICE_ID, DOMAIN
+from custom_components.green_electric.device import (
+    GreenElectricDevice,
+    async_delete_device,
+)
 
 from .const import EUROM_600_HEATER_PAYLOAD
 
@@ -22,7 +26,7 @@ def mock_api(mocker):
 def patched_hass(hass, mocker):
     hass.is_running = True
     hass.is_stopping = False
-    hass.data = {"tuya_local": {}}
+    hass.data = {"green_electric": {}}
 
     async def job(func, *args):
         print(f"{args}")
@@ -35,7 +39,7 @@ def patched_hass(hass, mocker):
 
 @pytest.fixture
 def subject(patched_hass, mock_api, mocker):
-    subject = TuyaLocalDevice(
+    subject = GreenElectricDevice(
         "Some name",
         "some_dev_id",
         "some.ip.address",
@@ -63,7 +67,7 @@ def test_unique_id(subject, mock_api):
 
 def test_subdevice_unique_id_is_scoped_by_gateway(patched_hass, mock_api):
     """Returns a gateway-scoped ID for a child device."""
-    subject = TuyaLocalDevice(
+    subject = GreenElectricDevice(
         "Some name",
         "gateway_id",
         "some.ip.address",
@@ -79,9 +83,9 @@ def test_subdevice_unique_id_is_scoped_by_gateway(patched_hass, mock_api):
 def test_device_info(subject, mock_api):
     """Returns generic info plus the unique ID for categorisation."""
     assert subject.device_info == {
-        "identifiers": {("tuya_local", mock_api().id)},
+        "identifiers": {("green_electric", mock_api().id)},
         "name": "Some name",
-        "manufacturer": "Tuya",
+        "manufacturer": "Green Electric",
     }
 
 
@@ -357,13 +361,13 @@ def test_anticipate_property_value_updates_cached_state(subject):
 def test_get_key_for_value_returns_key_from_object_matching_value(subject):
     obj = {"key1": "value1", "key2": "value2"}
 
-    assert TuyaLocalDevice.get_key_for_value(obj, "value1") == "key1"
-    assert TuyaLocalDevice.get_key_for_value(obj, "value2") == "key2"
+    assert GreenElectricDevice.get_key_for_value(obj, "value1") == "key1"
+    assert GreenElectricDevice.get_key_for_value(obj, "value2") == "key2"
 
 
 def test_get_key_for_value_returns_fallback_when_value_not_found(subject):
     obj = {"key1": "value1", "key2": "value2"}
-    assert TuyaLocalDevice.get_key_for_value(obj, "value3", fallback="fb") == "fb"
+    assert GreenElectricDevice.get_key_for_value(obj, "value3", fallback="fb") == "fb"
 
 
 def test_refresh_cached_state(subject, mock_api):
@@ -389,7 +393,7 @@ def test_set_values(subject, mock_api):
     }
 
     # call the function under test
-    subject._set_values({"1": "sample"})
+    subject._set_values(subject._pending_updates.copy())
 
     # did it send what it was asked?
     mock_api().set_multiple_values.assert_called_once_with({"1": "sample"}, nowait=True)
@@ -631,6 +635,7 @@ async def test_async_receive(subject, mock_api, mocker):
     # Set up preconditions
     mock_api().status.return_value = {"dps": {"1": "INIT", "2": 2}}
     mock_api().receive.return_value = {"1": "UPDATED"}
+    mocker.patch.object(subject, "_receive_if_ready", side_effect=mock_api().receive)
     subject._running = True
     subject._cached_state = {"updated_at": 0}
     # Call the function under test
@@ -756,3 +761,206 @@ async def test_refresh_error_914_stays_quiet_when_rotating_protocols(
         await subject.async_refresh()
 
     assert caplog.text == ""
+
+
+def test_reported_control_ignores_optimistic_writes_and_tracks_each_field(
+    subject, mocker
+):
+    """Only native data may acknowledge a climate control change."""
+    from custom_components.green_electric.climate import GreenElectricClimate
+    from custom_components.green_electric.helpers.device_config import get_config
+
+    config = get_config("green_electric_hvac")
+    climate = GreenElectricClimate(
+        subject, next(e for e in config.all_entities() if e.entity == "climate")
+    )
+    clock = mocker.patch("custom_components.green_electric.device.time")
+    assert climate.extra_state_attributes["confirmed_native_control"] == {
+        "device_report_only": True,
+        "reported_at": None,
+        "hvac_mode": None,
+        "hvac_mode_reported_at": None,
+        "temperature": None,
+        "temperature_reported_at": None,
+        "fan_mode": None,
+        "fan_mode_reported_at": None,
+    }
+    clock.return_value = 100
+    subject._remember_reported_properties({"1": True, "4": "hot", "2": 210, "110": 0})
+    clock.return_value = 200
+    subject._remember_reported_properties({"5": "strong"})
+    subject.anticipate_property_value("2", 240)
+    subject._add_properties_to_pending_updates({"5": "low", "1": False})
+    control = climate.extra_state_attributes["confirmed_native_control"]
+    assert control["device_report_only"]
+    assert control["hvac_mode"] == "heat"
+    assert control["temperature"] == 21
+    assert control["fan_mode"] == "strong"
+    assert control["hvac_mode_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["temperature_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["fan_mode_reported_at"] == "1970-01-01T00:03:20+00:00"
+    clock.return_value = 300
+    subject._remember_reported_properties({"4": "cold", "updated_at": 999})
+    control = climate.extra_state_attributes["confirmed_native_control"]
+    assert control["hvac_mode"] == "cool"
+    assert control["hvac_mode_reported_at"] == "1970-01-01T00:01:40+00:00"
+    assert control["fan_mode_reported_at"] == "1970-01-01T00:03:20+00:00"
+    subject._reset_cached_state()
+    assert (
+        climate.extra_state_attributes["confirmed_native_control"]["reported_at"]
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_write_waits_for_socket_lock(subject, mock_api):
+    subject._add_properties_to_pending_updates({"1": False})
+    mock_api().set_multiple_values.return_value = None
+    async with subject._api_lock:
+        task = asyncio.create_task(subject._send_pending_updates())
+        await asyncio.sleep(0)
+        mock_api().set_multiple_values.assert_not_called()
+        assert not task.done()
+    await task
+    mock_api().set_multiple_values.assert_called_once_with({"1": False}, nowait=True)
+    assert subject._pending_updates["1"]["sent"]
+    assert subject._control_refresh_requested
+    assert subject._reported_state == ({}, {})
+
+
+@pytest.mark.parametrize("failure", [{"Error": "network"}, {"Err": "914"}])
+def test_native_write_failure_keeps_pending_unsent(subject, mock_api, failure):
+    subject._add_properties_to_pending_updates({"1": False})
+    mock_api().set_multiple_values.return_value = failure
+    assert subject._set_values(subject._pending_updates.copy()) == failure
+    assert not subject._pending_updates["1"]["sent"]
+    assert not subject._control_refresh_requested
+    assert subject._reported_state == ({}, {})
+
+
+@pytest.mark.asyncio
+async def test_socket_job_cancellation_drains_worker_before_releasing_lock(
+    subject, mocker
+):
+    worker = asyncio.get_running_loop().create_future()
+    mocker.patch.object(subject._hass, "async_add_executor_job", return_value=worker)
+
+    async def transaction():
+        async with subject._api_lock:
+            await subject._async_socket_job(lambda: None)
+
+    task = asyncio.create_task(transaction())
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    assert subject._api_lock.locked()
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    worker.set_result(None)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not subject._api_lock.locked()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first_fails", [False, True])
+async def test_new_temperature_survives_inflight_write(
+    subject, mock_api, mocker, first_fails
+):
+    """A later setpoint must reach the socket even if the first write fails."""
+    from custom_components.green_electric.climate import GreenElectricClimate
+    from custom_components.green_electric.helpers.device_config import get_config
+
+    config = get_config("green_electric_hvac")
+    climate = GreenElectricClimate(
+        subject, next(e for e in config.all_entities() if e.entity == "climate")
+    )
+    subject._cached_state = {"1": True, "2": 200, "110": 0, "updated_at": time()}
+    started, release = asyncio.Event(), asyncio.Event()
+    real_job = subject._async_socket_job
+
+    async def hold_first_write(func, *args):
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        return await real_job(func, *args)
+
+    mocker.patch.object(subject, "_async_socket_job", side_effect=hold_first_write)
+    subject._SINGLE_PROTO_CONNECTION_ATTEMPTS = 1
+    write = mock_api().set_multiple_values
+    write.side_effect = [{"Err": "914"} if first_fails else None, None]
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(climate.async_set_temperature(temperature=21))
+        await started.wait()
+        second = asyncio.create_task(climate.async_set_temperature(temperature=23))
+        await asyncio.sleep(0)
+        assert subject.get_property("2") == 230
+        release.set()
+        await asyncio.gather(first, second)
+    assert [call.args[0] for call in write.call_args_list] == [{"2": 210}, {"2": 230}]
+    assert (
+        climate.extra_state_attributes["confirmed_native_control"]["temperature"]
+        is None
+    )
+
+
+def test_idle_socket_and_empty_ack_do_not_block_writer(subject, mock_api):
+    api = mock_api()
+    api.parent = None
+    api.retry = True
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        api.socket = reader
+        assert subject._receive_if_ready() is None
+        api.receive.assert_not_called()
+        writer.sendall(b"ack")
+
+        def read_frame():
+            api.set_retry.assert_called_once_with(False)
+            return reader.recv(3)
+
+        api.receive.side_effect = read_frame
+        assert subject._receive_if_ready() == b"ack"
+        api.set_retry.assert_called_with(True)
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_stale_first_response_rechecked_without_replaying_command(
+    subject, mocker, mock_api, confirmed
+):
+    """The UI must converge even if the AC sends no push after the first poll."""
+    clock = mocker.patch(
+        "custom_components.green_electric.device.time", return_value=100
+    )
+    api = mock_api()
+    api.parent = None
+    api.socket = None
+    api.set_multiple_values.return_value = None
+    api.status.return_value = {"dps": {"2": 230}}
+    subject._cached_state = {"2": 230, "updated_at": 100}
+    subject._running = True
+    await subject.async_set_property("2", 190)
+    loop = subject.async_receive()
+    try:
+        async with asyncio.timeout(3):
+            for tick in range(7):
+                clock.return_value = 100 + tick * 1.01
+                if tick and confirmed:
+                    api.status.return_value = {"dps": {"2": 190}}
+                data = await anext(loop)
+                subject._remember_reported_properties(data)
+                subject._cached_state.update(data)
+                subject._remove_properties_from_pending_updates(data)
+                if tick == 0:
+                    assert subject.get_property("2") == 190
+                    assert subject._reported_state[0]["2"] == 230
+                if not subject._get_pending_updates():
+                    break
+            assert subject.get_property("2") == (190 if confirmed else 230)
+            assert not subject._pending_updates
+            assert api.status.call_count == (2 if confirmed else 6)
+            api.set_multiple_values.assert_called_once_with({"2": 190}, nowait=True)
+    finally:
+        await loop.aclose()
