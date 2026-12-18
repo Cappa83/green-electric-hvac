@@ -120,7 +120,48 @@ async def test_unconfigured_flow_opens_local_form_directly(hass, mocker):
         CONF_PROTOCOL_VERSION,
         CONF_POLL_ONLY,
     }
+    assert_masked_local_key(result)
     client.assert_not_called()
+
+
+def assert_masked_local_key(form):
+    """Check the selector metadata Home Assistant sends to the frontend."""
+    selector = form["data_schema"].schema[CONF_LOCAL_KEY]
+    assert selector.serialize()["selector"]["text"]["type"] == "password"
+
+
+@pytest.mark.parametrize("override", [False, True])
+async def test_options_keep_masked_local_key(hass, mocker, override):
+    """Saving another option retains the effective key and device identity."""
+    data = {
+        **local_data(),
+        CONF_TYPE: "green_electric_hvac",
+        CONF_PROTOCOL_VERSION: 3.3,
+    }
+    options = {CONF_LOCAL_KEY: "synthetic-override"} if override else {}
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=data, options=options, unique_id="synthetic-hvac"
+    )
+    entry.add_to_hass(hass)
+    original_id = entry.entry_id
+    connect = mocker.patch.object(
+        config_flow, "async_test_connection", new_callable=AsyncMock
+    )
+    verify = mocker.patch.object(config_flow, "verified_product_id")
+    manager = hass.config_entries.options
+    form = await manager.async_init(original_id)
+    assert_masked_local_key(form)
+    submitted = form["data_schema"]({CONF_POLL_ONLY: True})
+    result = await manager.async_configure(form["flow_id"], user_input=submitted)
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    expected = options.get(CONF_LOCAL_KEY, data[CONF_LOCAL_KEY])
+    assert connect.await_args.args[0][CONF_LOCAL_KEY] == expected
+    assert entry.options[CONF_LOCAL_KEY] == expected
+    assert entry.options[CONF_POLL_ONLY] is True
+    assert entry.data == data
+    assert hass.config_entries.async_get_entry(original_id) is entry
+    assert entry.unique_id == "synthetic-hvac"
+    verify.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -19,6 +19,9 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 
 from . import DOMAIN
@@ -53,6 +56,7 @@ from .helpers.config import get_device_id
 from .helpers.device_config import get_config
 
 _LOGGER = logging.getLogger(__name__)
+_LOCAL_KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 DEVICE_DETAILS_URL = "https://github.com/Cappa83/green-electric-hvac/blob/main/docs/INSTALLATION.md#manual-setup"
 
 
@@ -387,7 +391,7 @@ class ConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 {
                     vol.Required(CONF_DEVICE_ID, **devid_opts): str,
                     vol.Required(CONF_HOST, **host_opts): str,
-                    vol.Required(CONF_LOCAL_KEY, **key_opts): str,
+                    vol.Required(CONF_LOCAL_KEY, **key_opts): _LOCAL_KEY_SELECTOR,
                     vol.Required(
                         CONF_PROTOCOL_VERSION,
                         **proto_opts,
@@ -544,7 +548,7 @@ class OptionsFlowHandler(OptionsFlow):
             vol.Required(
                 CONF_LOCAL_KEY,
                 default=config.get(CONF_LOCAL_KEY, ""),
-            ): str,
+            ): _LOCAL_KEY_SELECTOR,
             vol.Required(CONF_HOST, default=config.get(CONF_HOST, "")): str,
             vol.Required(
                 CONF_PROTOCOL_VERSION,

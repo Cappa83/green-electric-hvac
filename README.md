@@ -17,7 +17,7 @@ sleep mode and fault indicators.
 
 > [!IMPORTANT]
 > You need the **device ID and local key** for your air conditioner.
-> Version 0.1.0 supports manual setup only. It cannot sign in to a Green
+> Version 0.1.1 supports manual setup only. It cannot sign in to a Green
 > Electric account or retrieve a local key for you.
 
 ## Supported devices
