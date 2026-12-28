@@ -7,15 +7,18 @@
   `hw50w7qvxluhslkk`. Setup checks the product and its required data points.
 - Have the **device ID and local key** ready. You need the local network
   address as well if discovery does not fill it in. Keep these details private.
-- Version 0.1.0 cannot sign in to a Green Electric account or retrieve a local
-  key. Standard Tuya and Smart Life accounts are unsupported.
+- Setup still requires the device ID and local key. The integration cannot
+  sign in to a Green Electric account or retrieve the key. Standard Tuya and
+  Smart Life accounts are unsupported.
 - If another integration already controls the unit, review
   [existing installations](#existing-installations) before proceeding.
 
 ## Marketplace on Home Assistant 2026.11 and later
 
 1. Open **Settings > Marketplace** and search for **Green Electric HVAC**.
-2. If the repository is missing, choose **Add from link** and enter
+   Installing from the catalog does not require a GitHub connection.
+2. If the repository is missing, allow time for the catalog to refresh or
+   choose **Add from link** as a fallback and enter
    `https://github.com/Cappa83/green-electric-hvac`. Connect GitHub if
    prompted and select **Integration** if asked for a type.
 
