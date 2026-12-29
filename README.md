@@ -17,7 +17,7 @@ sleep mode and fault indicators.
 
 > [!IMPORTANT]
 > You need the **device ID and local key** for your air conditioner.
-> Version 0.1.1 supports manual setup only. It cannot sign in to a Green
+> This integration supports manual setup only. It cannot sign in to a Green
 > Electric account or retrieve a local key for you.
 
 ## Supported devices
@@ -65,8 +65,9 @@ updates and rollback.
 Green Electric HVAC uses its own `green_electric` domain. It leaves entries
 from other integrations untouched and does not migrate entities or history.
 Use only one local integration per physical unit to avoid conflicting
-connections. This release requires `tinytuya==1.21.2`. Check for conflicting
-requirements if other integrations use the same library.
+connections. Green Electric HVAC requires `tinytuya==1.22.0`, matching
+Tuya Local 2026.12.0 and the 2026.12.1 manifest. See the
+[parallel operation checks](docs/PARALLEL-TESTS.md).
 
 ## Privacy and support
 

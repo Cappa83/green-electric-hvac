@@ -566,11 +566,15 @@ class GreenElectricDevice(object):
 
     async def async_refresh(self):
         _LOGGER.debug("Refreshing device state for %s", self.name)
-        if not self._running:
-            await self._retry_on_failed_connection(
-                lambda: self._refresh_cached_state(),
-                f"Failed to refresh device state for {self.name}.",
-            )
+        if self._running:
+            return
+        # A sibling may already be using the gateway during entry setup.
+        async with self._api_lock:
+            if not self._running:
+                await self._retry_on_failed_connection(
+                    self._refresh_cached_state,
+                    f"Failed to refresh device state for {self.name}.",
+                )
 
     def get_property(self, dps_id):
         cached_state = self._get_cached_state()
