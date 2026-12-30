@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import select
 import socket
 import tomllib
 from importlib.metadata import version
@@ -10,25 +11,60 @@ from time import time
 
 import pytest
 import tinytuya
+from packaging.version import Version
 
 from custom_components.green_electric.const import DOMAIN
 from custom_components.green_electric.device import GreenElectricDevice
+from tests.check_tinytuya import compatible_pin, green_requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_shared_tinytuya_requirement():
-    """Tuya Local 2026.12.0 and 2026.12.1 both require this exact version."""
+    """Check the deployed requirement, development metadata and actual install."""
     manifest = json.loads(
         (ROOT / "custom_components/green_electric/manifest.json").read_text()
     )
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    expected = "tinytuya==1.22.0"
+    supported = green_requirement()
     assert manifest["domain"] == DOMAIN == "green_electric"
     assert manifest["version"] == project["version"]
-    assert expected in manifest["requirements"]
-    assert expected in project["dependencies"]
-    assert f"tinytuya=={version('tinytuya')}" == expected
+    assert version("tinytuya") in supported
+    assert "1.22.0" in supported
+    assert "1.22.1" in supported
+    assert "1.22.42" in supported
+    assert "1.21.9" not in supported
+    assert "1.23.0" not in supported
+
+
+@pytest.mark.parametrize("release", ["1.22.0", "1.22.1", "1.22.42"])
+def test_accept_shared_pin(release):
+    manifest = {
+        "domain": "tuya_local",
+        "requirements": ["other", f"TinyTuya=={release}"],
+    }
+    assert compatible_pin(manifest, green_requirement()) == release
+
+
+@pytest.mark.parametrize(
+    "requirements",
+    [
+        [],
+        ["tinytuya==1.23.0"],
+        ["tinytuya==1.21.2"],
+        ["tinytuya==1.22.*"],
+        ["tinytuya~=1.22.0"],
+        ["tinytuya==1.22.0", "tinytuya==1.22.1"],
+        ["tinytuya==1.22.1; python_version < '3.10'"],
+        ["tinytuya @ https://example.invalid/pkg"],
+        ["tinytuya==1.22.2rc1"],
+    ],
+)
+def test_reject_conflict_or_unknown_pin(requirements):
+    with pytest.raises(ValueError):
+        compatible_pin(
+            {"domain": "tuya_local", "requirements": requirements}, green_requirement()
+        )
 
 
 @pytest.fixture
@@ -133,3 +169,65 @@ async def test_shutdown_interrupts_partial_frame_without_reconnect(make_device, 
         assert transport.retry is True
         assert not device._api_lock.locked()
         assert device._refresh_task is None
+
+
+@pytest.mark.skipif(
+    Version(version("tinytuya")) < Version("1.22.1"),
+    reason="Idle close detection added in 1.22.1",
+)
+@pytest.mark.skipif(
+    not hasattr(select, "POLLRDHUP"), reason="Requires Linux half-close detection"
+)
+async def test_gateway_reopens_before_first_write(make_device, mocker):
+    """A final unread push followed by FIN must not swallow a child's first write."""
+    child = make_device("gateway", "child")
+    gateway = child._api.parent
+    gateway.set_socketPersistent(True)
+    old, stale_peer = socket.socketpair()
+    new, peer = socket.socketpair()
+    with old, stale_peer, new, peer:
+        gateway.socket = old
+        stale_peer.sendall(b"stale")
+        stale_peer.shutdown(socket.SHUT_WR)
+        wire = mocker.Mock(wraps=new)
+
+        def connect(_renew):
+            assert child._api_lock.locked()
+            assert gateway.socket is None
+            assert old.fileno() == -1
+            gateway.socket = wire
+            return True
+
+        opened = mocker.patch.object(gateway, "_get_socket", side_effect=connect)
+        await child.async_set_property("1", True)
+        opened.assert_called_once()
+        wire.sendall.assert_called_once()
+        peer.setblocking(False)
+        assert peer.recv(4096) == wire.sendall.call_args.args[0]
+        assert child._reported_state == ({}, {})
+        assert not child._api_lock.locked()
+        gateway.set_socketPersistent(False)
+
+
+@pytest.mark.skipif(
+    Version(version("tinytuya")) < Version("1.22.1"),
+    reason="EOF handling added in 1.22.1",
+)
+async def test_gateway_receive_eof_drops_dead_socket(make_device, mocker):
+    """On peer EOF, close once and leave reconnect to the next transaction."""
+    child = make_device("gateway", "child")
+    gateway = child._api.parent
+    gateway.set_socketPersistent(True)
+    reader, peer = socket.socketpair()
+    with reader, peer:
+        reader.settimeout(1)
+        gateway.socket = reader
+        peer.shutdown(socket.SHUT_WR)
+        connect = mocker.patch.object(gateway, "_get_socket", return_value=True)
+        async with child._api_lock:
+            result = await child._async_socket_job(child._receive_if_ready)
+        assert "Err" in result
+        connect.assert_called_once()
+        assert gateway.socket is None
+        assert reader.fileno() == -1
+        assert gateway.retry is True

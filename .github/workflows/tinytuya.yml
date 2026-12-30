@@ -1,0 +1,57 @@
+name: TinyTuya compatibility
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [minimum, tuya-local, latest-compatible]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v7
+      - name: Check Tuya Local's actual manifest and select TinyTuya
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            minimum) pin=1.22.0 ;;
+            tuya-local)
+              manifest="$RUNNER_TEMP/tuya-local.json"
+              curl -fsS --retry 3 --max-time 30 \
+                https://raw.githubusercontent.com/make-all/tuya-local/main/custom_components/tuya_local/manifest.json \
+                -o "$manifest"
+              pin="$(uv run --no-project --with packaging python tests/check_tinytuya.py "$manifest")"
+              ;;
+            latest-compatible) pin="" ;;
+          esac
+          echo "PIN=$pin" >> "$GITHUB_ENV"
+          echo "Testing TinyTuya ${pin:-latest compatible}"
+      - name: Install and verify selected version
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libturbojpeg0
+          uv sync --upgrade-package "tinytuya${PIN:+==$PIN}"
+          installed="$(uv run --no-sync python -c 'from importlib.metadata import version; print(version("tinytuya"))')"
+          echo "Installed TinyTuya $installed"
+          test -z "$PIN" || test "$installed" = "$PIN"
+      - name: Run gateway, socket and dependency regressions
+        run: uv run --no-sync pytest -q tests/test_tinytuya.py tests/test_device.py

@@ -78,9 +78,11 @@ If your current setup works, keep it in place until you have a migration
 plan for entity references and automations. Never connect two local
 integrations to the same physical unit at once.
 
-Home Assistant can share Python libraries across integrations. This release
-requires `tinytuya==1.22.0`. Tuya Local 2026.12.0 and its 2026.12.1 manifest
-use the same version. Use separate devices and gateways for each integration.
+Home Assistant shares Python libraries across integrations. Green Electric
+accepts `tinytuya~=1.22.0` (1.22.x). A compatible version already installed
+can stay in place, so this update alone may leave 1.22.0 installed. Tuya
+Local's manifest determines its exact requirement. Use separate devices and
+gateways for each integration.
 Check the [compatibility notes](PARALLEL-TESTS.md) before upgrading or
 rolling back. Restart Home Assistant after changing the shared library.
 

@@ -2,10 +2,13 @@
 
 import asyncio
 from importlib import import_module
+from importlib.metadata import version
 
 import pytest
 import tinytuya
 from homeassistant import loader, requirements
+
+from tests.check_tinytuya import tinytuya_requirement
 
 
 @pytest.mark.usefixtures("enable_custom_integrations")
@@ -21,7 +24,7 @@ async def test_parallel_devices(hass, mocker, first):
     for domain in (first, second):
         integration = await loader.async_get_integration(hass, domain)
         assert not integration.is_built_in
-        assert "tinytuya==1.22.0" in integration.requirements
+        assert version("tinytuya") in tinytuya_requirement(integration.requirements)
         await requirements.async_load_installed_versions(
             hass, set(integration.requirements)
         )
