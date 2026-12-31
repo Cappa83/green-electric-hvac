@@ -65,9 +65,10 @@ updates and rollback.
 Green Electric HVAC uses its own `green_electric` domain. It leaves entries
 from other integrations untouched and does not migrate entities or history.
 Use only one local integration per physical unit to avoid conflicting
-connections. Green Electric HVAC accepts TinyTuya 1.22.x (`tinytuya~=1.22.0`).
-This includes both 1.22.0 and 1.22.1. Prefer 1.22.1 over 1.22.0 for its
-connection fixes when all installed integrations allow it. See the
+connections. Green Electric HVAC accepts TinyTuya 1.x from 1.22.0 onward
+(`tinytuya>=1.22.0,<2`). When running Tuya Local alongside it, use a version
+that satisfies both manifests. Prefer 1.22.1 or later for its connection
+fixes when all installed integrations allow it. See the
 [parallel operation checks](docs/PARALLEL-TESTS.md).
 
 ## Privacy and support

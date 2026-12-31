@@ -11,11 +11,12 @@ from time import time
 
 import pytest
 import tinytuya
+from packaging.requirements import Requirement
 from packaging.version import Version
 
 from custom_components.green_electric.const import DOMAIN
 from custom_components.green_electric.device import GreenElectricDevice
-from tests.check_tinytuya import compatible_pin, green_requirement
+from tests.check_tinytuya import compatible_pin, green_requirement, joint_requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,10 +35,12 @@ def test_shared_tinytuya_requirement():
     assert "1.22.1" in supported
     assert "1.22.42" in supported
     assert "1.21.9" not in supported
-    assert "1.23.0" not in supported
+    assert "1.23.0" in supported
+    assert "1.99.0" in supported
+    assert "2.0.0" not in supported
 
 
-@pytest.mark.parametrize("release", ["1.22.0", "1.22.1", "1.22.42"])
+@pytest.mark.parametrize("release", ["1.22.0", "1.22.1", "1.22.42", "1.23.0", "1.99.0"])
 def test_accept_shared_pin(release):
     manifest = {
         "domain": "tuya_local",
@@ -50,7 +53,7 @@ def test_accept_shared_pin(release):
     "requirements",
     [
         [],
-        ["tinytuya==1.23.0"],
+        ["tinytuya==2.0.0"],
         ["tinytuya==1.21.2"],
         ["tinytuya==1.22.*"],
         ["tinytuya~=1.22.0"],
@@ -64,6 +67,36 @@ def test_reject_conflict_or_unknown_pin(requirements):
     with pytest.raises(ValueError):
         compatible_pin(
             {"domain": "tuya_local", "requirements": requirements}, green_requirement()
+        )
+
+
+@pytest.mark.parametrize(
+    ("upstream", "included", "excluded"),
+    [
+        ("==1.23.0", "1.23.0", "1.23.1"),
+        (">=1.22.1,<2", "1.23.0", "1.22.0"),
+        ("~=1.22.0", "1.22.1", "1.23.0"),
+        ("==1.23.*", "1.23.1", "1.22.1"),
+        (">=1.20,!=1.23.1", "1.23.2", "1.23.1"),
+    ],
+)
+def test_joint_requirement(upstream, included, excluded):
+    manifest = {"domain": "tuya_local", "requirements": [f"tinytuya{upstream}"]}
+    spec = Requirement(joint_requirement(manifest, green_requirement())).specifier
+    assert included in spec
+    assert excluded not in spec
+    assert "1.21.2" not in spec
+    assert "2.0.0" not in spec
+
+
+@pytest.mark.parametrize(
+    "spec", ["==2.0.0", "==1.21.2", "===foo", ">=1.23rc1", "==1.22.1+local"]
+)
+def test_joint_requirement_rejects_bad_inputs(spec):
+    with pytest.raises(ValueError):
+        joint_requirement(
+            {"domain": "tuya_local", "requirements": [f"tinytuya{spec}"]},
+            green_requirement(),
         )
 
 

@@ -5,9 +5,9 @@ build-backend = "uv_build"
 [project]
 name = "green-electric-home-assistant"
 description = "Local Home Assistant control for Green Electric HVAC devices."
-version = "0.1.3"
+version = "0.1.4"
 requires-python = ">=3.14.2"
-dependencies = ["tinytuya~=1.22.0"]
+dependencies = ["tinytuya>=1.22.0,<2"]
 readme = "README.md"
 license = "MIT"
 license-file = "LICENSE.md"

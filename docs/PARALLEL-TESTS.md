@@ -16,14 +16,15 @@ two clients on one socket.
 | [Tuya Local, 2027.1.0 manifest](https://github.com/make-all/tuya-local/blob/71e502303e324dfddacaabc75a85824da60d9df7/custom_components/tuya_local/manifest.json) | `==1.22.1` |
 | Green Electric 0.1.2 | `==1.22.0` |
 | Green Electric 0.1.3 | `~=1.22.0` |
+| Green Electric 0.1.4 | `>=1.22.0,<2` |
 
 Both integrations declare `local_push`. Neither requires the other. The
 manifest can change without a version bump. Check the actual installed
-manifest. Green Electric accepts stable 1.22.x releases and keeps 1.23
-outside the tested range. A shared version satisfies both requirements
-when it matches Tuya Local's pin. A fresh standalone install can select a
-newer patch than an older Tuya Local needs. Restart HA after changes and
-verify the loaded version. A compatible range does not force an upgrade.
+manifest. Green Electric permits stable 1.x releases starting with 1.22.0.
+A shared version must satisfy both applications. The range alone neither
+forces an upgrade nor proves compatibility with a future release. Restart
+HA after package changes and verify the loaded version. Review TinyTuya
+2.x separately before changing the upper bound.
 
 [TinyTuya 1.22.1](https://github.com/jasonacox/tinytuya/compare/v1.22.0...v1.22.1)
 checks for a closed persistent connection before sending, including
@@ -54,11 +55,14 @@ uv run untranslated_entities
 ```
 
 The TinyTuya workflow runs daily at 05:17 UTC, on pushes, pull requests
-and manual runs. It tests the minimum, the exact pin read from Tuya Local
-main and the latest compatible release. Only the upstream manifest is
-downloaded for the comparison. An incompatible pin, unexpected requirement
-format, failed download or regression fails the corresponding job. Review the
-upstream diff and run both load orders before widening the supported range.
+and manual runs. Four jobs check the minimum, the latest stable Tuya Local
+release, Tuya Local main and the latest supported TinyTuya. The two
+upstream checks read manifest data only. For each, uv resolves the latest
+stable release satisfying both sets of constraints before installing the
+selected version into the test environment. Empty intersections, unsupported
+metadata, failed downloads and regression failures surface separately by job.
+Check failures before updating. For a confirmed regression, exclude the
+affected release or fix the problem and add a regression test.
 
 The normal suite covers dependency parity, both gateway construction orders,
 blocked refresh and write, a monitor starting during setup, and shutdown of a

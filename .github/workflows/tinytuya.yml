@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [minimum, tuya-local, latest-compatible]
+        target: [minimum, tuya-local-release, tuya-local-main, latest-compatible]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,26 +32,40 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           case "$TARGET" in
-            minimum) pin=1.22.0 ;;
-            tuya-local)
+            minimum) requirement="tinytuya==1.22.0" ;;
+            tuya-local-release|tuya-local-main)
+              ref=main
+              if [[ "$TARGET" == tuya-local-release ]]; then
+                ref="$(curl -fsS --retry 3 --max-time 30 \
+                  https://api.github.com/repos/make-all/tuya-local/releases/latest | jq -er .tag_name)"
+                [[ "$ref" =~ ^v?[0-9]+[.][0-9]+[.][0-9]+$ ]]
+              fi
+              echo "Checking Tuya Local $ref"
               manifest="$RUNNER_TEMP/tuya-local.json"
               curl -fsS --retry 3 --max-time 30 \
-                https://raw.githubusercontent.com/make-all/tuya-local/main/custom_components/tuya_local/manifest.json \
+                "https://raw.githubusercontent.com/make-all/tuya-local/$ref/custom_components/tuya_local/manifest.json" \
                 -o "$manifest"
-              pin="$(uv run --no-project --with packaging python tests/check_tinytuya.py "$manifest")"
+              requirement="$(uv run --no-project --with packaging python tests/check_tinytuya.py --joint "$manifest")"
               ;;
-            latest-compatible) pin="" ;;
+            latest-compatible)
+              requirement="$(uv run --no-project --with packaging python tests/check_tinytuya.py --latest)"
+              ;;
           esac
+          echo "Resolving $requirement"
+          printf '%s\n' "$requirement" > "$RUNNER_TEMP/tinytuya.in"
+          uv pip compile --no-deps --no-header --no-annotate --prerelease disallow \
+            "$RUNNER_TEMP/tinytuya.in" -o "$RUNNER_TEMP/tinytuya.txt"
+          pin="$(sed -n 's/^tinytuya==//p' "$RUNNER_TEMP/tinytuya.txt")"
+          [[ "$pin" =~ ^1[.][0-9]+[.][0-9]+$ ]]
           echo "PIN=$pin" >> "$GITHUB_ENV"
-          echo "Testing TinyTuya ${pin:-latest compatible}"
       - name: Install and verify selected version
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y libturbojpeg0
-          uv sync --upgrade-package "tinytuya${PIN:+==$PIN}"
+          uv sync --upgrade-package "tinytuya==$PIN"
           installed="$(uv run --no-sync python -c 'from importlib.metadata import version; print(version("tinytuya"))')"
           echo "Installed TinyTuya $installed"
-          test -z "$PIN" || test "$installed" = "$PIN"
+          test "$installed" = "$PIN"
       - name: Run gateway, socket and dependency regressions
         run: uv run --no-sync pytest -q tests/test_tinytuya.py tests/test_device.py

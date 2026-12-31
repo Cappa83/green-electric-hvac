@@ -1,4 +1,4 @@
-"""Resolve a Tuya Local manifest pin against Green Electric's requirements."""
+"""Validate shared TinyTuya requirements before asking uv to select a release."""
 
 import json
 import sys
@@ -56,7 +56,27 @@ def green_requirement():
     return supported
 
 
+def joint_requirement(manifest, supported):
+    """Keep both constraints intact, including future Tuya Local ranges."""
+    if manifest["domain"] != "tuya_local":
+        raise ValueError("Expected a Tuya Local manifest")
+    spec = tinytuya_requirement(manifest["requirements"])
+    for part in spec:
+        if part.operator == "===":
+            raise ValueError("Unsupported arbitrary equality")
+        release = Version(part.version.removesuffix(".*"))
+        if release.public != release.base_version or release.local or release.epoch:
+            raise ValueError("Expected stable public TinyTuya bounds")
+    if len(spec) == 1 and str(spec).startswith("==") and "*" not in str(spec):
+        compatible_pin(manifest, supported)
+    return f"tinytuya{supported & spec}"
+
+
 if __name__ == "__main__":
-    print(
-        compatible_pin(json.loads(Path(sys.argv[1]).read_text()), green_requirement())
-    )
+    supported = green_requirement()
+    if sys.argv[1:] == ["--latest"]:
+        print(f"tinytuya{supported}")
+    elif sys.argv[1:2] == ["--joint"]:
+        print(joint_requirement(json.loads(Path(sys.argv[2]).read_text()), supported))
+    else:
+        print(compatible_pin(json.loads(Path(sys.argv[1]).read_text()), supported))
