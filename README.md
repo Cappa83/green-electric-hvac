@@ -20,6 +20,10 @@ sleep mode and fault indicators.
 > This integration supports manual setup only. It cannot sign in to a Green
 > Electric account or retrieve a local key for you.
 
+**Device ID and local key:** [English setup guide](docs/LOCAL-KEY.md) ·
+[Deutsche Anleitung](docs/ERSTEINRICHTUNG.md). The tested manufacturer export
+contained device IDs, but no local key. Keep your existing pairing.
+
 ## Supported devices
 
 Only Green Electric split units with product ID `hw50w7qvxluhslkk` and the
@@ -57,7 +61,8 @@ Install the integration and restart Home Assistant if prompted.
    key. Leave the protocol version on **auto** unless you know the version.
 4. Confirm the detected profile and name the air conditioner.
 
-See the [installation guide](docs/INSTALLATION.md) for troubleshooting,
+See the [local-key guide](docs/LOCAL-KEY.md) before setup and the
+[installation guide](docs/INSTALLATION.md) for troubleshooting,
 updates and rollback.
 
 ## Existing installations

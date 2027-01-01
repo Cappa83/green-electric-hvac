@@ -10,6 +10,8 @@
 - Setup still requires the device ID and local key. The integration cannot
   sign in to a Green Electric account or retrieve the key. Standard Tuya and
   Smart Life accounts are unsupported.
+  See the local-key guide in [English](LOCAL-KEY.md) or
+  [Deutsch](ERSTEINRICHTUNG.md) for the documented options and limits.
 - If another integration already controls the unit, review
   [existing installations](#existing-installations) before proceeding.
 
@@ -40,6 +42,9 @@ for details about GitHub access and updates.
 2. Download the integration and restart Home Assistant.
 
 ## Manual setup
+
+[Find your device ID and local key](LOCAL-KEY.md) ·
+[Geräte-ID und lokalen Schlüssel finden](ERSTEINRICHTUNG.md)
 
 1. Close the manufacturer app so that it does not hold a local connection
    to the air conditioner. Home Assistant must be able to receive the unit's
